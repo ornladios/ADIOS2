@@ -770,6 +770,7 @@ extern CP_DP_Interface LoadDaosDP()
     daosDPInterface.initWriter = DaosInitWriter;
     daosDPInterface.initWriterPerReader = DaosInitWriterPerReader;
     daosDPInterface.provideWriterDataToReader = DaosProvideWriterDataToReader;
+    daosDPInterface.connectWriterPerReader = NULL;
     daosDPInterface.readRemoteMemory = (CP_DP_ReadRemoteMemoryFunc)DaosReadRemoteMemory;
     daosDPInterface.waitForCompletion = DaosWaitForCompletion;
     daosDPInterface.notifyConnFailure = DaosNotifyConnFailure;

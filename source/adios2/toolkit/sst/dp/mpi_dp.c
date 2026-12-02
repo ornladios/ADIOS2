@@ -20,13 +20,18 @@
  * |             |     |                   | |                |
  * | + Readers +------>| + ReaderCohort    | | + WriterCohort |
  * |   (DLIST)   |     |   (Array)         | |   (Array)      |
- * | + TimeSteps |     | + ReaderMPIComm   | |                |
- * |   (SLIST)   |     |   (Array)         | |                |
+ * | + TimeSteps |     | + InterComm       | | + InterComm    |
+ * |   (SLIST)   |     |                   | |                |
  * +-------------+     +-------------------+ +----------------+
  *
  *  - DLIST, doubly linked list, useful for O(1) removal.
  *  - SLIST, single linked list, useful for O(1) append, head, tail.
  *
+ * Each reader cohort and writer cohort share one intercommunicator, created
+ * collectively at open: writer rank 0 opens a port, the reader ranks connect
+ * in ProvideWriterDataToReader and the writer ranks accept in
+ * ConnectWriterPerReader.  Reader rank r and writer rank w address each other
+ * by those ranks in the intercommunicator.
  */
 
 #include "dp_interface.h"
@@ -45,6 +50,7 @@
 #include <unistd.h>
 
 #define MPI_DP_CONTACT_STRING_LEN 64
+#define MPI_DP_COHORT_COMM_TAG 0x5354
 #define QUOTE(name) #name
 #define MACRO_TO_STR(name) QUOTE(name)
 
@@ -54,6 +60,7 @@ typedef struct _MpiReaderContactInfo
 {
     char ContactString[MPI_DP_CONTACT_STRING_LEN];
     void *StreamRS;
+    long taskID;
 } *MpiReaderContactInfo;
 
 typedef struct _MpiWriterContactInfo
@@ -61,6 +68,7 @@ typedef struct _MpiWriterContactInfo
     char ContactString[MPI_DP_CONTACT_STRING_LEN];
     void *StreamWPR;
     long taskID;
+    char *PortName;
 } *MpiWriterContactInfo;
 
 /* Base Stream class, used implicitly */
@@ -69,6 +77,7 @@ typedef struct _MpiStream
     void *CP_Stream;
     int Rank;
     long taskID;
+    MPI_Comm CohortComm;
 } MpiStream;
 
 /* Link Stream class, used implicitly */
@@ -92,7 +101,7 @@ typedef struct _MpiStreamRD
     CMFormat ReadRequestFormat;
     struct _MpiReaderContactInfo MyContactInfo;
     struct _MpiWriterContactInfo *CohortWriterInfo;
-    MPI_Comm *CohortMpiComms;
+    MPI_Comm InterComm;
 } *MpiStreamRD;
 
 /**
@@ -126,7 +135,7 @@ typedef struct _MpiStreamWPR
 
     struct _MpiWriterContactInfo MyContactInfo;
     struct _MpiReaderContactInfo *CohortReaderInfo;
-    MPI_Comm *CohortMpiComms;
+    MPI_Comm InterComm;
     char MpiPortName[MPI_MAX_PORT_NAME];
 
     TAILQ_ENTRY(_MpiStreamWPR) entries;
@@ -149,6 +158,7 @@ enum MPI_DP_COMM_TYPE
 {
     MPI_DP_REMOTE = 0,
     MPI_DP_LOCAL = 1,
+    MPI_DP_UNREACHABLE = 2,
 };
 
 typedef struct _MpiReadRequestMsg
@@ -165,7 +175,6 @@ typedef struct _MpiReadRequestMsg
 typedef struct _MpiReadReplyMsg
 {
     char *Data;
-    char *MpiPortName;
     int NotifyCondition;
     size_t TimeStep;
     size_t DataLength;
@@ -202,7 +211,6 @@ static FMField MpiReadReplyList[] = {
     {"StreamRS", "integer", sizeof(void *), FMOffset(MpiReadReplyMsg, StreamRS)},
     {"DataLength", "integer", sizeof(size_t), FMOffset(MpiReadReplyMsg, DataLength)},
     {"NotifyCondition", "integer", sizeof(int), FMOffset(MpiReadReplyMsg, NotifyCondition)},
-    {"MpiPortName", "string", sizeof(char *), FMOffset(MpiReadReplyMsg, MpiPortName)},
     {"Data", "char[DataLength]", sizeof(char), FMOffset(MpiReadReplyMsg, Data)},
     {NULL, NULL, 0, 0}};
 
@@ -214,6 +222,7 @@ static FMField MpiReaderContactList[] = {
     {"ContactString", "char[" MACRO_TO_STR(MPI_DP_CONTACT_STRING_LEN) "]", sizeof(char),
      FMOffset(MpiReaderContactInfo, ContactString)},
     {"reader_ID", "integer", sizeof(void *), FMOffset(MpiReaderContactInfo, StreamRS)},
+    {"taskID", "integer", sizeof(long), FMOffset(MpiReaderContactInfo, taskID)},
     {NULL, NULL, 0, 0}};
 
 static FMStructDescRec MpiReaderContactStructs[] = {
@@ -225,6 +234,7 @@ static FMField MpiWriterContactList[] = {
      FMOffset(MpiWriterContactInfo, ContactString)},
     {"writer_ID", "integer", sizeof(void *), FMOffset(MpiWriterContactInfo, StreamWPR)},
     {"taskID", "integer", sizeof(long), FMOffset(MpiWriterContactInfo, taskID)},
+    {"PortName", "string", sizeof(char *), FMOffset(MpiWriterContactInfo, PortName)},
     {NULL, NULL, 0, 0}};
 
 static FMStructDescRec MpiWriterContactStructs[] = {
@@ -241,6 +251,32 @@ static FMStructDescRec MpiWriterContactStructs[] = {
 static uint64_t GetUniqueTaskId()
 {
     return ((uint32_t)getpid() * (1ll << 32ll)) | (uint32_t)gethostid();
+}
+
+/**
+ * Return an MPI communicator with the same members and rank order as the SST
+ * cohort communicator.  The SST communicator is an ADIOS helper::Comm that does
+ * not expose its MPI handle to C, so build one from MPI_COMM_WORLD.  Collective
+ * over the cohort.
+ */
+static MPI_Comm MpiCohortComm(SMPI_Comm comm)
+{
+    int Size, WorldRank;
+    MPI_Group WorldGroup, CohortGroup;
+    MPI_Comm CohortComm;
+
+    SMPI_Comm_size(comm, &Size);
+    MPI_Comm_rank(MPI_COMM_WORLD, &WorldRank);
+    int *WorldRanks = malloc(sizeof(int) * Size);
+    SMPI_Allgather(&WorldRank, 1, SMPI_INT, WorldRanks, 1, SMPI_INT, comm);
+
+    MPI_Comm_group(MPI_COMM_WORLD, &WorldGroup);
+    MPI_Group_incl(WorldGroup, Size, WorldRanks, &CohortGroup);
+    MPI_Comm_create_group(MPI_COMM_WORLD, CohortGroup, MPI_DP_COHORT_COMM_TAG, &CohortComm);
+    MPI_Group_free(&CohortGroup);
+    MPI_Group_free(&WorldGroup);
+    free(WorldRanks);
+    return CohortComm;
 }
 
 static void MpiReadReplyHandler(CManager cm, CMConnection conn, void *msg_v, void *client_Data,
@@ -274,6 +310,8 @@ static DP_RS_Stream MpiInitReader(CP_Services Svcs, void *CP_Stream, void **Read
     Stream->Link.Stats = Stats;
 
     SMPI_Comm_rank(comm, &Stream->Stream.Rank);
+    Stream->Stream.CohortComm = MpiCohortComm(comm);
+    Stream->InterComm = MPI_COMM_NULL;
 
     /* add a handler for read reply messages */
     Stream->ReadRequestFormat = CMregister_format(cm, MpiReadRequestStructs);
@@ -284,6 +322,7 @@ static DP_RS_Stream MpiInitReader(CP_Services Svcs, void *CP_Stream, void **Read
     snprintf(Stream->MyContactInfo.ContactString, MPI_DP_CONTACT_STRING_LEN, "Reader Rank %d",
              Stream->Stream.Rank);
     Stream->MyContactInfo.StreamRS = Stream;
+    Stream->MyContactInfo.taskID = Stream->Stream.taskID;
     *ReaderContactInfoPtr = &Stream->MyContactInfo;
 
     Svcs->verbose(Stream->Stream.CP_Stream, DPTraceVerbose,
@@ -317,6 +356,7 @@ static DP_WS_Stream MpiInitWriter(CP_Services Svcs, void *CP_Stream, struct _Sst
     pthread_rwlock_init(&Stream->LockTS, NULL);
 
     SMPI_Comm_rank(comm, &Stream->Stream.Rank);
+    Stream->Stream.CohortComm = MpiCohortComm(comm);
 
     Stream->Stream.CP_Stream = CP_Stream;
     Stream->Stream.taskID = GetUniqueTaskId();
@@ -354,7 +394,12 @@ static DP_WSR_Stream MpiInitWriterPerReader(CP_Services Svcs, DP_WS_Stream WS_St
     MpiStreamWPR StreamWPR = calloc(sizeof(struct _MpiStreamWPR), 1);
     MpiReaderContactInfo *providedReaderInfo = (MpiReaderContactInfo *)providedReaderInfo_v;
 
-    MPI_Open_port(MPI_INFO_NULL, StreamWPR->MpiPortName);
+    /* only the root of MPI_Comm_accept needs a port */
+    if (StreamWR->Stream.Rank == 0)
+    {
+        MPI_Open_port(MPI_INFO_NULL, StreamWPR->MpiPortName);
+    }
+    StreamWPR->InterComm = MPI_COMM_NULL;
 
     StreamWPR->StreamWR = StreamWR; /* pointer to writer struct */
     StreamWPR->Link.PeerCohort = PeerCohort;
@@ -365,12 +410,10 @@ static DP_WSR_Stream MpiInitWriterPerReader(CP_Services Svcs, DP_WS_Stream WS_St
 
     /* * Copy of writer contact information (original will not be preserved) */
     StreamWPR->CohortReaderInfo = malloc(sizeof(struct _MpiReaderContactInfo) * readerCohortSize);
-    StreamWPR->CohortMpiComms = malloc(sizeof(MPI_Comm) * readerCohortSize);
     for (int i = 0; i < readerCohortSize; i++)
     {
         memcpy(&StreamWPR->CohortReaderInfo[i], providedReaderInfo[i],
                sizeof(struct _MpiReaderContactInfo));
-        StreamWPR->CohortMpiComms[i] = MPI_COMM_NULL;
     }
 
     pthread_mutex_lock(&StreamWR->MutexReaders);
@@ -386,9 +429,49 @@ static DP_WSR_Stream MpiInitWriterPerReader(CP_Services Svcs, DP_WS_Stream WS_St
 
     StreamWPR->MyContactInfo.StreamWPR = StreamWPR;
     StreamWPR->MyContactInfo.taskID = StreamWR->Stream.taskID;
+    StreamWPR->MyContactInfo.PortName = StreamWPR->MpiPortName;
     *WriterContactInfoPtr = &StreamWPR->MyContactInfo;
 
     return StreamWPR;
+}
+
+/**
+ * MpiConnectWriterPerReader.
+ *
+ * Called by the control plane collectively on the writer side after the reader
+ * has been sent the writer contact information.  The writer ranks accept the
+ * connection that the reader ranks make in MpiProvideWriterDataToReader.
+ * Skipped when a reader rank shares a process with a writer rank: the groups of
+ * an intercommunicator must be disjoint, and those reads are served locally.
+ */
+static void MpiConnectWriterPerReader(CP_Services Svcs, DP_WSR_Stream WSR_Stream_v)
+{
+    MpiStreamWPR StreamWPR = (MpiStreamWPR)WSR_Stream_v;
+    MpiStreamWR StreamWR = StreamWPR->StreamWR;
+    SMPI_Comm comm = Svcs->getMPIComm(StreamWR->Stream.CP_Stream);
+
+    int Local = 0, AnyLocal = 0;
+    for (int i = 0; i < StreamWPR->Link.CohortSize; i++)
+    {
+        if (StreamWPR->CohortReaderInfo[i].taskID == StreamWR->Stream.taskID)
+        {
+            Local = 1;
+        }
+    }
+    SMPI_Allreduce(&Local, &AnyLocal, 1, SMPI_INT, SMPI_MAX, comm);
+    if (AnyLocal)
+    {
+        Svcs->verbose(StreamWR->Stream.CP_Stream, DPSummaryVerbose,
+                      "MPI dataplane: reader shares a process with the writer, "
+                      "only same-process reads are possible\n");
+        return;
+    }
+
+    MPI_Comm_accept(StreamWPR->MpiPortName, MPI_INFO_NULL, 0, StreamWR->Stream.CohortComm,
+                    &StreamWPR->InterComm);
+    Svcs->verbose(StreamWR->Stream.CP_Stream, DPTraceVerbose,
+                  "MpiConnectWriterPerReader: accepted reader cohort of size %d\n",
+                  StreamWPR->Link.CohortSize);
 }
 
 /**
@@ -411,13 +494,32 @@ static void MpiProvideWriterDataToReader(CP_Services Svcs, DP_RS_Stream RS_Strea
 
     /* * Copy of writer contact information (original will not be preserved) */
     StreamRS->CohortWriterInfo = malloc(sizeof(struct _MpiWriterContactInfo) * writerCohortSize);
-    StreamRS->CohortMpiComms = malloc(sizeof(MPI_Comm) * writerCohortSize);
+    int Local = 0, AnyLocal = 0;
     for (int i = 0; i < writerCohortSize; i++)
     {
         memcpy(&StreamRS->CohortWriterInfo[i], providedWriterInfo[i],
                sizeof(struct _MpiWriterContactInfo));
-        StreamRS->CohortMpiComms[i] = MPI_COMM_NULL;
+        /* the port name storage is not preserved, it is only used below */
+        StreamRS->CohortWriterInfo[i].PortName = NULL;
+        if (providedWriterInfo[i]->taskID == StreamRS->Stream.taskID)
+        {
+            Local = 1;
+        }
     }
+
+    /* must match the check in MpiConnectWriterPerReader */
+    SMPI_Allreduce(&Local, &AnyLocal, 1, SMPI_INT, SMPI_MAX,
+                   Svcs->getMPIComm(StreamRS->Stream.CP_Stream));
+    if (AnyLocal)
+    {
+        return;
+    }
+
+    MPI_Comm_connect(providedWriterInfo[0]->PortName, MPI_INFO_NULL, 0, StreamRS->Stream.CohortComm,
+                     &StreamRS->InterComm);
+    Svcs->verbose(StreamRS->Stream.CP_Stream, DPTraceVerbose,
+                  "MpiProvideWriterDataToReader: connected to writer cohort of size %d\n",
+                  writerCohortSize);
 }
 
 /**
@@ -488,6 +590,14 @@ static void *MpiReadRemoteMemory(CP_Services Svcs, DP_RS_Stream Stream_v, int Ra
     ret->CPStream = Stream->Stream.CP_Stream;
     ret->DestinationRank = Rank;
     ret->CommType = (TargetContact->taskID == Stream->Stream.taskID) ? MPI_DP_LOCAL : MPI_DP_REMOTE;
+    if (ret->CommType == MPI_DP_REMOTE && Stream->InterComm == MPI_COMM_NULL)
+    {
+        Svcs->verbose(Stream->Stream.CP_Stream, DPCriticalVerbose,
+                      "MPI dataplane: cannot read from writer rank %d, a stream whose readers and "
+                      "writers share some processes only supports same-process reads\n",
+                      Rank);
+        ret->CommType = MPI_DP_UNREACHABLE;
+    }
 
     if (ret->CommType == MPI_DP_REMOTE)
     {
@@ -537,6 +647,10 @@ static int MpiWaitForCompletion(CP_Services Svcs, void *Handle_v)
             memcpy(Handle->Buffer, LoadedBuffer + Request.Offset, Request.Length);
         }
         Ret = (LoadedBuffer != NULL);
+    }
+    else if (Handle->CommType == MPI_DP_UNREACHABLE)
+    {
+        Ret = 0;
     }
     // Otherwise, wait for remote read
     else
@@ -603,34 +717,17 @@ static void MpiReadRequestHandler(CManager cm, CMConnection conn, void *msg_v, v
         .DataLength = ReadRequestMsg->Length,
         .StreamRS = ReadRequestMsg->StreamRS,
         .NotifyCondition = ReadRequestMsg->NotifyCondition,
-        .MpiPortName = StreamWPR->MpiPortName,
     };
 
     Svcs->verbose(StreamWR->Stream.CP_Stream, DPTraceVerbose,
-                  "MpiReadRequestHandler: Replying reader=%d with MPI port name=%s\n",
-                  ReadRequestMsg->RequestingRank, StreamWPR->MpiPortName);
+                  "MpiReadRequestHandler: Replying reader=%d\n", ReadRequestMsg->RequestingRank);
 
     Svcs->sendToPeer(StreamWR->Stream.CP_Stream, StreamWPR->Link.PeerCohort,
                      ReadRequestMsg->RequestingRank, StreamWR->ReadReplyFormat, &ReadReplyMsg);
 
     // Send the actual Data using MPI
-    MPI_Comm *comm = &StreamWPR->CohortMpiComms[ReadRequestMsg->RequestingRank];
-    MPI_Errhandler worldErrHandler;
-    MPI_Comm_get_errhandler(MPI_COMM_WORLD, &worldErrHandler);
-    MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
-    int ret = MPI_Send(RequestedData + ReadRequestMsg->Offset, ReadRequestMsg->Length, MPI_CHAR, 0,
-                       ReadRequestMsg->NotifyCondition, *comm);
-    MPI_Comm_set_errhandler(MPI_COMM_WORLD, worldErrHandler);
-
-    if (ret != MPI_SUCCESS)
-    {
-        MPI_Comm_accept(StreamWPR->MpiPortName, MPI_INFO_NULL, 0, MPI_COMM_SELF, comm);
-        Svcs->verbose(StreamWR->Stream.CP_Stream, DPTraceVerbose,
-                      "MpiReadRequestHandler: Accepted client, Link.CohortSize=%d\n",
-                      StreamWPR->Link.CohortSize);
-        MPI_Send(RequestedData + ReadRequestMsg->Offset, ReadRequestMsg->Length, MPI_CHAR, 0,
-                 ReadRequestMsg->NotifyCondition, *comm);
-    }
+    MPI_Send(RequestedData + ReadRequestMsg->Offset, ReadRequestMsg->Length, MPI_CHAR,
+             ReadRequestMsg->RequestingRank, ReadRequestMsg->NotifyCondition, StreamWPR->InterComm);
 
     PERFSTUBS_TIMER_STOP_FUNC(timer);
 }
@@ -653,26 +750,9 @@ static void MpiReadReplyHandler(CManager cm, CMConnection conn, void *msg_v, voi
                   "MpiReadReplyHandler: Read recv from rank=%d,condition=%d,size=%d\n",
                   Handle->DestinationRank, ReadReplyMsg->NotifyCondition, ReadReplyMsg->DataLength);
 
-    MPI_Comm comm = StreamRS->CohortMpiComms[Handle->DestinationRank];
+    MPI_Recv(Handle->Buffer, ReadReplyMsg->DataLength, MPI_CHAR, Handle->DestinationRank,
+             ReadReplyMsg->NotifyCondition, StreamRS->InterComm, MPI_STATUS_IGNORE);
 
-    MPI_Errhandler worldErrHandler;
-    MPI_Comm_get_errhandler(MPI_COMM_WORLD, &worldErrHandler);
-    MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
-    int ret = MPI_Recv(Handle->Buffer, ReadReplyMsg->DataLength, MPI_CHAR, 0,
-                       ReadReplyMsg->NotifyCondition, comm, MPI_STATUS_IGNORE);
-    MPI_Comm_set_errhandler(MPI_COMM_WORLD, worldErrHandler);
-
-    if (ret != MPI_SUCCESS)
-    {
-        MPI_Comm_connect(ReadReplyMsg->MpiPortName, MPI_INFO_NULL, 0, MPI_COMM_SELF, &comm);
-
-        Svcs->verbose(StreamRS->Stream.CP_Stream, DPTraceVerbose,
-                      "MpiReadReplyHandler: Connecting to MPI Server\n");
-        MPI_Recv(Handle->Buffer, ReadReplyMsg->DataLength, MPI_CHAR, 0,
-                 ReadReplyMsg->NotifyCondition, comm, MPI_STATUS_IGNORE);
-    }
-
-    StreamRS->CohortMpiComms[Handle->DestinationRank] = comm;
     StreamRS->Link.Stats->DataBytesReceived += ReadReplyMsg->DataLength;
 
     /*
@@ -825,14 +905,10 @@ static void MpiNotifyConnFailure(CP_Services Svcs, DP_RS_Stream Stream_v, int Fa
 
 /** MpiDisconnectWriterPerReader.
  *
- * This is called whenever a reader disconnect from a writer. This function
- * simply disconnect the mpi communicator, it does not frees any data
- * structure. We must do it in this way since:
- *
- * - There is the possibility of the failed peer to re-enter in the network.
- * - We must disconnect the MPI port for that particular mpi reader task since
- *   otherwise it the reader task might hung in mpi_finalize, in the case the
- *   the failure leads to a application graceful exit.
+ * This is called whenever a reader disconnects from a writer, possibly on the
+ * network thread and not at the same time on every writer rank.  It frees the
+ * intercommunicator but no other data structure.  MPI_Comm_disconnect would
+ * block until every reader and writer rank called it, so it is not used.
  */
 static void MpiDisconnectWriterPerReader(CP_Services Svcs, DP_WSR_Stream WSR_Stream_v)
 {
@@ -845,12 +921,9 @@ static void MpiDisconnectWriterPerReader(CP_Services Svcs, DP_WSR_Stream WSR_Str
                   "MpiDisconnectWriterPerReader invoked [rank:%d;cohortSize:%d]\n", CohortSize,
                   StreamWR->Stream.Rank);
 
-    for (int i = 0; i < CohortSize; i++)
+    if (StreamWPR->InterComm != MPI_COMM_NULL)
     {
-        if (StreamWPR->CohortMpiComms[i] != MPI_COMM_NULL)
-        {
-            MPI_Comm_disconnect(&StreamWPR->CohortMpiComms[i]);
-        }
+        MPI_Comm_free(&StreamWPR->InterComm);
     }
 }
 
@@ -871,17 +944,16 @@ static void MpiDestroyWriterPerReader(CP_Services Svcs, DP_WSR_Stream WSR_Stream
                   "MpiDestroyWriterPerReader invoked [rank:%d;cohortSize:%d]", CohortSize,
                   StreamWR->Stream.Rank);
 
-    for (int i = 0; i < CohortSize; i++)
+    if (StreamWPR->InterComm != MPI_COMM_NULL)
     {
-        if (StreamWPR->CohortMpiComms[i] != MPI_COMM_NULL)
-        {
-            MPI_Comm_disconnect(&StreamWPR->CohortMpiComms[i]);
-        }
+        MPI_Comm_free(&StreamWPR->InterComm);
     }
-    MPI_Close_port(StreamWPR->MpiPortName);
+    if (StreamWR->Stream.Rank == 0)
+    {
+        MPI_Close_port(StreamWPR->MpiPortName);
+    }
 
     free(StreamWPR->CohortReaderInfo);
-    free(StreamWPR->CohortMpiComms);
 
     pthread_mutex_lock(&StreamWR->MutexReaders);
     TAILQ_REMOVE(&StreamWR->Readers, StreamWPR, entries);
@@ -919,6 +991,7 @@ static void MpiDestroyWriter(CP_Services Svcs, DP_WS_Stream WS_Stream_v)
 
     pthread_mutex_destroy(&StreamWR->MutexReaders);
     pthread_rwlock_destroy(&StreamWR->LockTS);
+    MPI_Comm_free(&StreamWR->Stream.CohortComm);
     free(StreamWR);
 }
 
@@ -932,16 +1005,11 @@ static void MpiDestroyReader(CP_Services Svcs, DP_RS_Stream RS_Stream_v)
     Svcs->verbose(StreamRS->Stream.CP_Stream, DPTraceVerbose,
                   "MpiDestroyReader invoked [rank:%d]\n", StreamRS->Stream.Rank);
 
-    const int CohortSize = StreamRS->Link.CohortSize;
-
-    for (int i = 0; i < CohortSize; i++)
+    if (StreamRS->InterComm != MPI_COMM_NULL)
     {
-        if (StreamRS->CohortMpiComms[i] != MPI_COMM_NULL)
-        {
-            MPI_Comm_disconnect(&StreamRS->CohortMpiComms[i]);
-        }
+        MPI_Comm_free(&StreamRS->InterComm);
     }
-    free(StreamRS->CohortMpiComms);
+    MPI_Comm_free(&StreamRS->Stream.CohortComm);
     free(StreamRS->CohortWriterInfo);
     free(StreamRS);
 }
@@ -955,6 +1023,7 @@ extern CP_DP_Interface LoadMpiDP()
         .initWriter = MpiInitWriter,
         .initWriterPerReader = MpiInitWriterPerReader,
         .provideWriterDataToReader = MpiProvideWriterDataToReader,
+        .connectWriterPerReader = MpiConnectWriterPerReader,
         .readRemoteMemory = (CP_DP_ReadRemoteMemoryFunc)MpiReadRemoteMemory,
         .waitForCompletion = MpiWaitForCompletion,
         .provideTimestep = (CP_DP_ProvideTimestepFunc)MpiProvideTimeStep,
