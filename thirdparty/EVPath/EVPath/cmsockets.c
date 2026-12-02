@@ -40,6 +40,7 @@
 #include <streams/un.h>
 #endif
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #ifdef HAVE_NETDB_H
 #include <netdb.h>
