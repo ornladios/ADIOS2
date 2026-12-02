@@ -1447,6 +1447,7 @@ extern NO_SANITIZE_THREAD CP_DP_Interface LoadEVpathDP()
     evpathDPInterface.initWriter = EvpathInitWriter;
     evpathDPInterface.initWriterPerReader = EvpathInitWriterPerReader;
     evpathDPInterface.provideWriterDataToReader = EvpathProvideWriterDataToReader;
+    evpathDPInterface.connectWriterPerReader = NULL;
     evpathDPInterface.readRemoteMemory = EvpathReadRemoteMemory;
     evpathDPInterface.waitForCompletion = EvpathWaitForCompletion;
     evpathDPInterface.notifyConnFailure = EvpathNotifyConnFailure;

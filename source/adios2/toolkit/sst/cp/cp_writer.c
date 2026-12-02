@@ -774,6 +774,10 @@ WS_ReaderInfo WriterParticipateInReaderOpen(SstStream Stream)
         free(ret_data_block);
     if (pointers)
         free(pointers);
+    if (Stream->DP_Interface->connectWriterPerReader)
+    {
+        Stream->DP_Interface->connectWriterPerReader(&Svcs, per_reader_Stream);
+    }
     CP_verbose(Stream, PerStepVerbose,
                "Finish writer-side reader open protocol for reader %p, "
                "reader ready response pending\n",

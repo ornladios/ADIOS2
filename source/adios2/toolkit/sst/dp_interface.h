@@ -143,6 +143,17 @@ typedef DP_WSR_Stream (*CP_DP_InitWriterPerReaderFunc)(CP_Services Svcs, DP_WS_S
                                                        void **WriterContactInfoPtr);
 
 /*!
+ * CP_DP_ConnectWriterPerReaderFunc is the type of an optional dataplane
+ * writer-side function, called collectively by the writer ranks at the end of
+ * accepting a new reader, after writer rank 0 has sent the writer contact
+ * information to the reader.  The reader cohort calls
+ * ProvideWriterDataToReader() at about the same time, so the two cohorts can
+ * do collective work with each other here.  `Stream` is the value returned by
+ * CP_DP_InitWriterPerReaderFunc.
+ */
+typedef void (*CP_DP_ConnectWriterPerReaderFunc)(CP_Services Svcs, DP_WSR_Stream Stream);
+
+/*!
  * CP_DP_DestroyWriterPerReaderFunc is the type of a dataplane writer-side
  * stream destruction function.  Its should shutdown and deallocate
  * dataplane resources associated with a writer-side stream.
@@ -336,6 +347,8 @@ struct _CP_DP_Interface
     CP_DP_InitWriterPerReaderFunc initWriterPerReader; // writer-side call
     CP_DP_ProvideWriterDataToReaderFunc
         provideWriterDataToReader; // reader-side call, after writer contact
+    CP_DP_ConnectWriterPerReaderFunc connectWriterPerReader; // writer-side call, optional, after
+                                                             // writer contact is sent to reader
 
     CP_DP_ReadRemoteMemoryFunc readRemoteMemory;   // reader-side call
     CP_DP_WaitForCompletionFunc waitForCompletion; // reader-side call
