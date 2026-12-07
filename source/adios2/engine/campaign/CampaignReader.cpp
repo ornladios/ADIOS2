@@ -16,10 +16,7 @@
 #include <algorithm> // std:find in vector
 #include <filesystem>
 #include <fstream>
-#include <future>
 #include <iostream>
-#include <mutex>
-#include <thread>
 
 #include <nlohmann_json.hpp>
 
@@ -96,58 +93,23 @@ void CampaignReader::PerformGets()
         std::cout << "Campaign Reader " << m_ReaderRank << "     PerformGets()\n";
     }
 
-    size_t nEngines = m_Engines.size();
-    if (nEngines == 0)
+    CampaignReads reads;
+    m_PreparingReads = &reads;
+    try
     {
-        m_NeedPerformGets = false;
-        return;
+        for (auto &get : m_PendingGets)
+            get();
     }
-
-    size_t nextEngine = 0;
-    std::mutex mutexNext;
-
-    auto lf_GetNext = [&]() -> size_t {
-        std::lock_guard<std::mutex> lockGuard(mutexNext);
-        size_t reqidx = MaxSizeT;
-        if (nextEngine < nEngines)
-        {
-            reqidx = nextEngine;
-            ++nextEngine;
-        }
-        return reqidx;
-    };
-
-    auto lf_WaitForPerformGets = [&](const size_t threadID) -> bool {
-        while (true)
-        {
-            const auto engineIdx = lf_GetNext();
-            if (engineIdx > nEngines)
-            {
-                break;
-            }
-            m_Engines[engineIdx]->PerformGets();
-        }
-        return true;
-    };
-
-    size_t nThreads = std::min(nEngines, (size_t)64);
-    std::vector<std::future<bool>> futures(nThreads - 1);
-
-    // launch Threads-1 threads to process subsets of handles,
-    // then main thread process the last subset
-    for (size_t tid = 0; tid < nThreads - 1; ++tid)
+    catch (...)
     {
-        futures[tid] = std::async(std::launch::async, lf_WaitForPerformGets, tid + 1);
+        m_PreparingReads = nullptr;
+        throw;
     }
-
-    // main thread runs last subset of reads
-    lf_WaitForPerformGets(0);
-
-    // wait for all async threads
-    for (auto &f : futures)
-    {
-        static_cast<void>(f.get());
-    }
+    m_PreparingReads = nullptr;
+    for (auto *engine : m_Engines)
+        reads.Add([engine]() { engine->PerformGets(); }, engine);
+    reads.Run(m_ReadThreads);
+    m_PendingGets.clear();
     m_NeedPerformGets = false;
 }
 
@@ -200,6 +162,10 @@ void CampaignReader::InitParameters()
                                                      "Method verbose argument must be an "
                                                      "integer in the range [0,5], in call to "
                                                      "Open or Engine constructor");
+        }
+        else if (key == "threads")
+        {
+            m_ReadThreads = CampaignReadThreads(pair.second);
         }
         else if (key == "hostname")
         {
@@ -635,6 +601,35 @@ std::string CampaignReader::SaveRemoteMD(size_t dsIdx, size_t repIdx, adios2::co
                         std::string es = "AWS_PROFILE=" + ho.awsProfile;
                         helper::PutEnv(es);
                     }
+                }
+            }
+        }
+        else if (m_CampaignData.hosts[rep.hostIdx].defaultProtocol == "globus")
+        {
+            if (timeseries || !taropt.empty())
+                throw std::invalid_argument(
+                    "Globus campaign access requires individual files or BP5 directories");
+            const auto &collection = m_CampaignData.hosts[rep.hostIdx].hostname;
+            const auto params = PrepareGlobusTransport(m_Comm, collection, remotePath,
+                                                       ds.format == FileFormat::ADIOS);
+            if (cvii)
+            {
+                cvii->params = params;
+                cvii->path = remotePath;
+            }
+            else if (ds.format == FileFormat::HDF5 || ds.format == FileFormat::ADIOS)
+            {
+                io.AddTransport("File", params);
+                io.SetParameter("UUID", ds.uuid);
+                if (ds.format == FileFormat::HDF5)
+                {
+                    io.SetParameter("RemoteObjectPath", remotePath);
+                    io.SetEngine("HDF5");
+                }
+                else
+                {
+                    io.SetEngine("BP5");
+                    newLocalPath = remotePath;
                 }
             }
         }
@@ -1606,30 +1601,47 @@ void CampaignReader::ReadRemoteFile(const std::string &remoteHost, const std::st
 
     // The SSH/EVPath lane completes the read inside Read(); the XRootD lanes
     // issue it asynchronously and WaitForGet() throws with detail on failure.
-    Remote::GetHandle handle = remote->Read(offset, size, data);
-    if (rs.protocol == HostAccessProtocol::XRootD)
-    {
-        if (handle == nullptr)
+    auto read = [remote, rs, offset, size, data]() {
+        try
         {
-            helper::Throw<std::ios_base::failure>("Engine", "CampaignReader", "ReadRemoteFile",
-                                                  "Could not issue the XRootD raw file read for " +
-                                                      remoteHost + ":" + remotePath);
+            auto handle = remote->Read(offset, size, data);
+            if (rs.protocol == HostAccessProtocol::XRootD &&
+                (!handle || !remote->WaitForGet(handle)))
+                throw std::ios_base::failure("CampaignReader: incomplete remote read");
         }
-        remote->WaitForGet(handle);
-    }
-    // Release the server-side file handle (the SSH lane keeps one open per
-    // OpenSimpleFile until told otherwise).
-    remote->Close();
+        catch (...)
+        {
+            remote->Close();
+            throw;
+        }
+        remote->Close();
+    };
+    if (rs.protocol == HostAccessProtocol::SSH)
+        read();
+    else
+        ReadOrSchedule(std::move(read), remote.get());
 }
 
 void CampaignReader::ReadRemoteFile(const std::string &remoteHost, const std::string &remotePath,
                                     const Params &params, const size_t offset, const size_t size,
                                     char *data)
 {
+    if (m_PreparingReads && params.at("library") == "https")
+    {
+        ReadOrSchedule([remotePath, params, offset, size, data]() {
+            helper::Comm comm;
+            auto file = transport::OpenFile(comm, remotePath, Mode::Read, params, false);
+            file->Read(data, size, offset);
+            file->Close();
+        });
+        return;
+    }
     helper::Comm comm;
     auto transport = transport::OpenFile(comm, remotePath, Mode::Read, params, false);
-    transport->Read(data, size, offset);
-    transport->Close();
+    ReadOrSchedule([transport, data, size, offset]() {
+        transport->Read(data, size, offset);
+        transport->Close();
+    });
 }
 
 #define declare_type(T)                                                                            \

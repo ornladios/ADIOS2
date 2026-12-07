@@ -38,9 +38,10 @@
 #ifndef _WIN32
 #include "adios2/toolkit/transport/file/FileHTTP.h"
 #endif
-#ifdef ADIOS2_HAVE_OPENSSL
+#ifdef ADIOS2_HAVE_CURL
 #include "adios2/toolkit/transport/file/FileHTTPS.h"
 #endif
+
 #include "adios2/toolkit/transport/file/FileStdio.h"
 #include "adios2/toolkit/transport/null/NullTransport.h"
 
@@ -153,7 +154,7 @@ std::shared_ptr<Transport> OpenFileImpl(helper::Comm const &comm, const std::str
             }
         }
 #endif
-#ifdef ADIOS2_HAVE_OPENSSL
+#ifdef ADIOS2_HAVE_CURL
         else if (library == "https")
         {
             transport = std::make_shared<transport::FileHTTPS>(comm);
@@ -221,7 +222,7 @@ std::shared_ptr<Transport> OpenFileImpl(helper::Comm const &comm, const std::str
     // BODY OF FUNCTION starts here
     std::shared_ptr<Transport> transport;
     const std::string library = helper::LowerCase(lf_GetLibrary(DefaultFileLibrary, parameters));
-    if (getenv("DoFileRemote") && (openMode == Mode::Read))
+    if (getenv("DoFileRemote") && (openMode == Mode::Read) && library != "https")
         lf_SetFileTransport("remote", transport);
     else
         lf_SetFileTransport(library, transport);

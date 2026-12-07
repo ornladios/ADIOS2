@@ -5,8 +5,16 @@
  */
 
 #include "CampaignData.h"
+#include "adios2/core/ADIOS.h"
 #include "adios2/helper/adiosLog.h"
+#include "adios2/helper/adiosSystem.h"
+#include <algorithm>
+#include <regex>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "adios2/helper/adiosType.h"
+#include "adios2/toolkit/transport/OpenFile.h"
 
 #include "adios2/helper/adiosString.h"
 #include <filesystem>
@@ -36,6 +44,108 @@ namespace core
 {
 namespace engine
 {
+
+namespace
+{
+bool IsUnreserved(const unsigned char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+           c == '_' || c == '.' || c == '~';
+}
+
+std::string EncodeCollectionPath(const std::string &name)
+{
+    std::string encoded;
+    size_t offset = 0;
+    while (offset < name.size())
+    {
+        const auto slash = name.find('/', offset);
+        const auto segment =
+            name.substr(offset, slash == std::string::npos ? slash : slash - offset);
+        if (segment == "." || segment == ".." || segment.find('\0') != std::string::npos)
+            throw std::invalid_argument("Invalid Globus collection path segment");
+        if (!segment.empty())
+        {
+            encoded += '/';
+            for (const unsigned char c : segment)
+            {
+                if (IsUnreserved(c))
+                    encoded += static_cast<char>(c);
+                else
+                {
+                    constexpr char hex[] = "0123456789ABCDEF";
+                    encoded += '%';
+                    encoded += hex[c >> 4];
+                    encoded += hex[c & 15];
+                }
+            }
+        }
+        if (slash == std::string::npos)
+            break;
+        offset = slash + 1;
+    }
+    if (encoded.empty())
+        throw std::invalid_argument("Globus requires a collection object path");
+    return encoded;
+}
+
+}
+
+Params PrepareGlobusTransport(const helper::Comm &comm, const std::string &collection,
+                              std::string &path, bool bp5)
+{
+    static const std::regex uuid("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+    if (!std::regex_match(collection, uuid))
+        throw std::invalid_argument("Globus requires a canonical collection UUID");
+    const auto &hosts = ADIOS::GetHostOptions();
+    const auto host = hosts.find(collection);
+    if (host == hosts.end())
+        throw std::invalid_argument("Missing Globus collection in hosts.yaml: " + collection);
+    const auto config =
+        std::find_if(host->second.begin(), host->second.end(),
+                     [](const HostConfig &c) { return c.protocol == HostAccessProtocol::HTTPS; });
+    if (config == host->second.end())
+        throw std::invalid_argument("Missing HTTPS access option for Globus collection " +
+                                    collection);
+    auto endpoint = config->endpoint;
+    if (!endpoint.empty() && endpoint.back() == '/')
+        endpoint.pop_back();
+    static const std::regex origin("https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?");
+    if (!std::regex_match(endpoint, origin))
+        throw std::invalid_argument("Invalid Globus HTTPS origin in hosts.yaml");
+    path = endpoint + EncodeCollectionPath(path);
+    Params params{{"library", "https"}, {"ca_file", config->caFile}};
+    std::string directory;
+    if (!helper::GetEnv("ADIOS2_GLOBUS_RUNTIME_DIR", directory) || directory.empty())
+    {
+        if (!helper::GetEnv("HOME", directory) || directory.empty())
+            throw std::invalid_argument(
+                "Set ADIOS2_GLOBUS_RUNTIME_DIR to the credential directory");
+        directory += "/.config/hpc-campaign/globus";
+    }
+    const auto record = directory + "/" + collection + ".json";
+    if (std::filesystem::exists(record))
+    {
+#ifndef _WIN32
+        struct stat info
+        {
+        };
+        if (lstat(directory.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
+            info.st_uid != geteuid() || (info.st_mode & 077))
+            throw std::invalid_argument(
+                "Globus credential directory must be private and owner-only");
+#endif
+        params["credential_file"] = record;
+    }
+    const auto probePath = bp5 ? path + "/md.idx" : path;
+    auto probe = transport::OpenFile(comm, probePath, Mode::Read, params, false);
+    if (probe->GetSize() != 0)
+    {
+        char byte;
+        probe->Read(&byte, 1, 0);
+    }
+    return params;
+}
 
 // Own statements even if metadata conversion throws. SQLite is opened
 // read-only and held only while loading the index.
@@ -1111,6 +1221,16 @@ std::vector<size_t> CampaignData::FindRemoteReplicas(const size_t datasetIdx,
         {
             auto repIdx = it.first;
             replicas.push_back(repIdx);
+        }
+    }
+    // Globus collections resolve via their UUID rather than a configured host alias.
+    for (auto &it : datasets[datasetIdx].replicas)
+    {
+        const auto &rep = it.second;
+        if (!rep.deleted && directory[rep.dirIdx].archive &&
+            hosts[rep.hostIdx].defaultProtocol == "globus")
+        {
+            replicas.push_back(it.first);
         }
     }
     // unknown, non-archive hosts

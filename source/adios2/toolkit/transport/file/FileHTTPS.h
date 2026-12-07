@@ -4,98 +4,73 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef ADIOS2_FILEHTTPS_H
-#define ADIOS2_FILEHTTPS_H
+#ifndef ADIOS2_TOOLKIT_TRANSPORT_FILE_FILEHTTPS_H_
+#define ADIOS2_TOOLKIT_TRANSPORT_FILE_FILEHTTPS_H_
 
-#include "../Transport.h"
-#include "./FileFStream.h"
-#include "adios2/common/ADIOSConfig.h"
-#include "adios2/helper/adiosNetwork.h" // NetworkSocket
+#include "FileFStream.h"
+#include <curl/curl.h>
+#include <memory>
+#include <optional>
+
+#include "adios2/toolkit/transport/Transport.h"
 
 namespace adios2
 {
-namespace helper
-{
-class Comm;
-}
 namespace transport
 {
 
-/** File descriptor transport using the POSIX IO library over HTTPS */
 class FileHTTPS : public Transport
 {
-
 public:
-    FileHTTPS(helper::Comm const &comm);
-
-    ~FileHTTPS();
-
-    void SetParameters(const Params &parameters);
-
-    void Open(const std::string &name, const Mode openMode, const bool async = false,
-              const bool directio = false) final;
-
-    void OpenChain(const std::string &name, Mode openMode, const helper::Comm &chainComm,
-                   const bool async = false, const bool directio = false) final;
-
-    void Write(const char *buffer, size_t size, size_t start = MaxSizeT) final;
-
-    void Read(char *buffer, size_t size, size_t start = 0) final;
-
-    size_t GetSize() final;
-
-    void Flush() final{};
-
-    void Close() final{};
-
-    void Delete() final{};
-
-    void SeekToEnd() final;
-
-    void SeekToBegin() final;
-
-    void Seek(const size_t start = MaxSizeT) final;
-
-    size_t CurrentPos() final { return 0; };
-
-    void Truncate(const size_t length) final;
-
-    void MkDir(const std::string &fileName) final;
+    explicit FileHTTPS(helper::Comm const &comm);
+    ~FileHTTPS() override;
+    void SetParameters(const Params &parameters) override;
+    void Open(const std::string &name, Mode mode, bool async = false,
+              bool directio = false) override;
+    void Read(char *buffer, size_t size, size_t start) override;
+    size_t GetSize() override;
+    void Close() override;
+    void SeekToEnd() override;
+    void SeekToBegin() override;
+    void Seek(size_t start) override;
+    size_t CurrentPos() override;
+    void Write(const char *, size_t, size_t) override;
+    void Delete() override;
+    void Truncate(size_t) override;
+    void MkDir(const std::string &) override;
 
 private:
-    std::string m_hostname, m_path, m_HostHeader;
-    uint16_t m_server_port = 443; // HTTPS default
-    helper::SSLSocket m_ssl;
+    struct Credential
+    {
+        std::string origin;
+        std::string token;
+        int64_t expiresAt = 0;
+    };
+    using CurlHandle = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
 
-    int m_Errno = 0;
-    bool m_IsOpening = false;
-
-    std::string request_template = "GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%d-%d\r\n\r\n";
-
-    size_t m_fileSize = 0;
-
-    void CheckFile(const std::string hint) const;
-    void WaitForOpen();
-    std::string SysErrMsg() const;
-
-    size_t m_SeekPos = 0;
-    size_t m_Size = 0;
-    int m_Verbose = 0;
-    bool m_RecheckMetadata = true; // always check if cached metadata is complete
-
+    Credential LoadCredential() const;
     void SetUpCache();
-    void CheckCache(const size_t fileSize);
-    std::string m_CachePath;        // local cache directory
-    bool m_CachingThisFile = false; // save content to local cache
-    FileFStream *m_CacheFileWrite;
-    bool m_IsCached = false; // true if file is already in cache
-    FileFStream *m_CacheFileRead;
-    std::string m_CacheFilePath; // full path to file in cache
-    std::string m_FileNameInTar; // original file name if we work inside a TAR file
-    std::string m_CAFile;
+    void CheckCache(size_t fileSize);
+    void Request(char *buffer, size_t size, size_t start);
+    [[noreturn]] void Fail(const std::string &reason) const;
+
+    CurlHandle m_Handle{nullptr, curl_easy_cleanup};
+    std::string m_CredentialFile;
+    std::string m_Hostname, m_Path;
+    std::string m_Url;
+    std::string m_CaFile;
+    Credential m_Credential;
+    std::optional<size_t> m_Size;
+    size_t m_Position = 0;
+    int m_Verbose = 0;
+    bool m_RecheckMetadata = true;
+    std::string m_CachePath, m_CacheFilePath, m_FileNameInTar;
+    bool m_CachingThisFile = false, m_IsCached = false;
+    size_t m_CacheSize = 0;
+    std::unique_ptr<FileFStream> m_CacheFileRead, m_CacheFileWrite;
 };
 
 } // end namespace transport
 } // end namespace adios2
 
-#endif // ADIOS2_FILEHTTPS_H
+#endif

@@ -276,7 +276,6 @@ if(ADIOS2_HAVE_AWSSDK)
 endif()
 
 if(ADIOS2_HAVE_OpenSSL)
-  target_sources(adios2_core PRIVATE toolkit/transport/file/FileHTTPS.cpp)
   target_link_libraries(adios2_core PRIVATE OpenSSL::Crypto OpenSSL::SSL)
 endif()
 
@@ -291,6 +290,7 @@ endif()
 if(ADIOS2_HAVE_CURL)
   # libcurl HTTP-lane backend
   target_sources(adios2_core PRIVATE toolkit/remote/LibcurlBackend.cpp)
+  target_sources(adios2_core PRIVATE toolkit/transport/file/FileHTTPS.cpp)
   target_link_libraries(adios2_core PRIVATE CURL::libcurl)
 endif()
 
