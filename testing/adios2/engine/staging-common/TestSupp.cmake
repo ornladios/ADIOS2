@@ -89,6 +89,8 @@ set (2x1ZeroDataVar_CMD "run_test.py.$<CONFIG> -nw 2 -nr 1 --warg=--zero_data_va
 set (2x1ZeroDataR64_CMD "run_test.py.$<CONFIG> -nw 2 -nr 1  -r $<TARGET_FILE:TestCommonReadR64> --warg=--zero_data_var")
 set (2x1.NoPreload_CMD "run_test.py.$<CONFIG> -nw 2 -nr 1 --rarg=PreloadMode=SstPreloadNone,RENGINE_PARAMS")
 set (2x3.ForcePreload_CMD "run_test.py.$<CONFIG> -nw 2 -nr 3 --rarg=PreloadMode=SstPreloadOn,RENGINE_PARAMS")
+set (5x3.NoReadArena_CMD "run_test.py.$<CONFIG> -nw 5 -nr 3 --rarg=ReadArenaLimit=0,RENGINE_PARAMS")
+set (5x3.SmallReadArena_CMD "run_test.py.$<CONFIG> -nw 5 -nr 3 --rarg=ReadArenaLimit=256,RENGINE_PARAMS")
 set (1x2_CMD "run_test.py.$<CONFIG> -nw 1 -nr 2")
 set (3x5_CMD "run_test.py.$<CONFIG> -nw 3 -nr 5")
 set (3x5BiDir_CMD "run_test.py.$<CONFIG> -nw 3 -nr 5 -w $<TARGET_FILE:TestBiDir> -r $<TARGET_FILE:TestBiDir> --warg=--writer_first")

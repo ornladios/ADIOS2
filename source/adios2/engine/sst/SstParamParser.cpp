@@ -54,6 +54,17 @@ void SstParamParser::ParseParams(IO &io, struct _SstParams &Params,
         return false;
     };
 
+    auto lf_SetByteSizeParameter = [&](const std::string key, size_t &parameter) {
+        auto itKey = io.m_Parameters.find(key);
+        if (itKey != io.m_Parameters.end())
+        {
+            parameter = helper::StringToByteUnits(itKey->second,
+                                                  "for Parameter key=" + key + " in call to Open");
+            return true;
+        }
+        return false;
+    };
+
     auto lf_SetStringParameter = [&](const std::string key, char *&parameter) {
         auto itKey = io.m_Parameters.find(key);
         if (itKey != io.m_Parameters.end())

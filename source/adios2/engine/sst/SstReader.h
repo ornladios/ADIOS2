@@ -61,7 +61,8 @@ private:
     format::BP5Deserializer *m_BP5Deserializer = nullptr;
 
     // Destination for reads that can't go directly to application memory.
-    // Kept across steps so the same addresses are reused each step.
+    // Kept across steps so the same addresses are reused each step, and
+    // never larger than the ReadArenaLimit parameter.
     std::unique_ptr<char[]> m_ReadArena;
     size_t m_ReadArenaSize = 0;
 
