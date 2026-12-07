@@ -8,13 +8,15 @@
 #define ADIOS2_ENGINE_CAMPAIGNREADER_H_
 
 #include "CampaignData.h"
+#include "CampaignRead.h"
 #include "adios2/common/ADIOSConfig.h"
 #include "adios2/core/ADIOS.h"
 #include "adios2/core/Engine.h"
 #include "adios2/helper/adiosComm.h"
 #include "adios2/helper/adiosFunctions.h"
 #include "adios2/toolkit/remote/Remote.h"
-
+#include <deque>
+#include <functional>
 #include <regex>
 
 namespace adios2
@@ -51,6 +53,15 @@ public:
     std::string VariableExprStr(const VariableBase &Var);
 
 private:
+    size_t m_ReadThreads = CampaignReadThreads();
+    CampaignReads *m_PreparingReads = nullptr;
+    void ReadOrSchedule(std::function<void()> read, const void *owner = nullptr)
+    {
+        if (m_PreparingReads)
+            m_PreparingReads->Add(std::move(read), owner);
+        else
+            read();
+    }
     UserOptions::Campaign m_Options;
     std::vector<std::string> m_IncludePatterns;  // reg.expr. include datasets
     std::vector<std::regex> m_IncludePatternsRe; // reg.expr. include datasets, compiled
@@ -62,6 +73,7 @@ private:
 
     // EndStep must call PerformGets if necessary
     bool m_NeedPerformGets = false;
+    std::deque<std::function<void()>> m_PendingGets;
 
     std::vector<adios2::core::IO *> m_IOs;
     std::vector<adios2::core::Engine *> m_Engines;

@@ -8,6 +8,7 @@
 #define ADIOS2_ENGINE_CAMPAIGNINDEXREADER_H_
 
 #include "CampaignData.h"
+#include "CampaignRead.h"
 #include "adios2/core/Engine.h"
 
 #include <deque>
@@ -42,6 +43,15 @@ public:
     bool VariableMinMax(const VariableBase &variable, size_t step, MinMaxStruct &minmax) final;
 
 private:
+    size_t m_ReadThreads = CampaignReadThreads();
+    CampaignReads *m_PreparingReads = nullptr;
+    void ReadOrSchedule(std::function<void()> read, const void *owner = nullptr)
+    {
+        if (m_PreparingReads)
+            m_PreparingReads->Add(std::move(read), owner);
+        else
+            read();
+    }
     std::string m_IndexPath;
     std::string CampaignStorePath() const;
     using Entry = CampaignIndexEntry;
