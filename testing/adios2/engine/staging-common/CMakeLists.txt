@@ -187,7 +187,7 @@ list (APPEND SST_SPECIFIC_TESTS  "1x1.LocalMultiblock;RoundRobinDistribution.1x1
 if (ADIOS2_HAVE_MPI)
   import_bp_test(WriteMemorySelectionRead 3 3)
   list (APPEND SST_SPECIFIC_TESTS  "WriteMemorySelectionRead.3x3")
-  list (APPEND SST_SPECIFIC_TESTS  "2x1.LocalMultiblock;5x3.LocalMultiblock;3x5BiDir")
+  list (APPEND SST_SPECIFIC_TESTS  "2x1.LocalMultiblock;5x3.LocalMultiblock;3x5BiDir;5x3.NoReadArena;5x3.SmallReadArena")
 endif()
 
 #
