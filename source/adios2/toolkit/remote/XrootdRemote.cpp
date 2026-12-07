@@ -5,6 +5,8 @@
  */
 
 #include <future>
+#include <limits>
+#include <sstream>
 
 #include "XrootdRemote.h"
 #include "adios2/core/ADIOS.h"
@@ -405,6 +407,15 @@ Remote::GetHandle XrootdRemote::Get(const char *VarName, size_t Step, size_t Ste
     for (auto &s : Start)
     {
         reqData += "&Start=" + std::to_string(s);
+    }
+
+    if (accuracy.error != 0.0 || accuracy.norm != 0.0 || accuracy.relative)
+    {
+        std::ostringstream acc;
+        acc.precision(std::numeric_limits<double>::max_digits10);
+        acc << "&AccuracyError=" << accuracy.error << "&AccuracyNorm=" << accuracy.norm
+            << "&AccuracyRelative=" << (accuracy.relative ? 1 : 0);
+        reqData += acc.str();
     }
 
     return SubmitRequest(reqData, dest, destSize);

@@ -4,17 +4,25 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
+#include <fstream>
 #include <iostream>
 #include <numeric>
+#include <random>
 #include <stdexcept>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include <adios2.h>
 
 #include <gtest/gtest.h>
+
+#include "../TestHelpers.h"
 
 std::string engineName;
 std::string engineParameters;
@@ -303,6 +311,76 @@ TEST_F(BPSelectionGetTest, DeferredGet)
 
         reader.Close();
     }
+}
+
+// Read with accuracy set only on the Selection.  When XRootDAccessLog names
+// the remote server's access log, check that the logged request carries it.
+TEST_F(BPSelectionGetTest, RemoteAccuracy)
+{
+    const size_t Nx = 8;
+    const std::string fname("BPSelectionGet_RemoteAccuracy_" +
+                            std::to_string(std::random_device{}()) + ".bp");
+
+    adios2::ADIOS adios;
+    std::vector<double> data(Nx);
+    std::iota(data.begin(), data.end(), 0.5);
+    {
+        adios2::IO io = adios.DeclareIO("WriteRemoteAccuracyIO");
+        if (!engineName.empty())
+        {
+            io.SetEngine(engineName);
+        }
+        if (!engineParameters.empty())
+        {
+            io.SetParameters(engineParameters);
+        }
+        auto var = io.DefineVariable<double>("ddata", {Nx}, {0}, {Nx});
+        adios2::Engine writer = io.Open(fname, adios2::Mode::Write);
+        writer.BeginStep();
+        writer.Put(var, data.data());
+        writer.EndStep();
+        writer.Close();
+    }
+    {
+        adios2::IO io = adios.DeclareIO("ReadRemoteAccuracyIO");
+        if (!engineName.empty())
+        {
+            io.SetEngine(engineName);
+        }
+        adios2::Engine reader = io.Open(fname, adios2::Mode::ReadRandomAccess);
+        auto var = io.InquireVariable<double>("ddata");
+        ASSERT_TRUE(var);
+
+        auto sel = adios2::Selection::BoundingBox({0}, {Nx}).WithSteps(0, 1).WithAccuracy(
+            0.25, adios2::Linf_norm, false);
+        std::vector<double> in(Nx);
+        reader.Get(var, in.data(), sel, adios2::Mode::Sync);
+        EXPECT_EQ(in, data);
+        reader.Close();
+    }
+
+    const char *logPath = getenv("XRootDAccessLog");
+    if (logPath)
+    {
+        // The server writes its log from a background thread; poll for up to 10 s.
+        bool found = false;
+        for (int i = 0; i < 100 && !found; ++i)
+        {
+            std::ifstream log(logPath);
+            std::string line;
+            while (!found && std::getline(log, line))
+            {
+                found = (line.find(fname) != std::string::npos) &&
+                        (line.find("\"acc\":0.25") != std::string::npos);
+            }
+            if (!found)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+        EXPECT_TRUE(found) << "no request for " << fname << " with \"acc\":0.25 in " << logPath;
+    }
+    CleanupTestFiles(fname);
 }
 
 // Test Selection::All with streaming mode (BeginStep/EndStep)

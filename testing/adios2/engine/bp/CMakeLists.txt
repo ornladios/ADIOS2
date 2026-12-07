@@ -62,6 +62,7 @@ set(DAOS_DISABLED_TESTS
   "BPSelectionGetTest\\.(GlobalArray2D|LocalArrayBlock|DeferredGet|StreamingAll)\\."
   "BPSelectionGetTest\\.(MultiStepPlacementStaysWithinSelectionSize|BlockSelectionSizeMatchesSelectedBlock)\\."
   "BPSelectionGetTest\\.(AllUsesPerStepShape|MultiStepAllAcrossChangingShapeThrows)\\."
+  "BPSelectionGetTest\\.RemoteAccuracy\\."
 )
 
 macro(bp5_gtest_add_tests_helper testname mpi)
@@ -257,10 +258,18 @@ if (ADIOS2_HAVE_XRootD)
       set_tests_properties(Remote.BP${testname}.GetXRRemote PROPERTIES FIXTURES_REQUIRED XRServer ENVIRONMENT "DoXRootD=1" WORKING_DIRECTORY ${XROOTD_DIR})
    endmacro()
 
+   # Server access logs, read by RemoteAccuracy.  In /tmp because a root CI
+   # run drops the server to an unprivileged user; tagged by build dir.
+   string(MD5 XROOTD_LOG_HASH "${CMAKE_BINARY_DIR}")
+   string(SUBSTRING "${XROOTD_LOG_HASH}" 0 8 XROOTD_LOG_TAG)
+   set(XROOTD_ACCESS_LOG /tmp/adios2-xroot-access-${XROOTD_LOG_TAG}.log)
+   set(XROOTD_HTTPS_ACCESS_LOG /tmp/adios2-xroot-https-access-${XROOTD_LOG_TAG}.log)
+
    add_test(NAME generateXRootDConfig COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/generateXRootDConfig.sh $<TARGET_FILE:adios2_xrootd>  )
    add_test(NAME remoteXRServerSetup COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/start_xrootd.sh ${XROOTD_SERVER_BINARY} ${CMAKE_CURRENT_BINARY_DIR})
 
-   set_tests_properties(remoteXRServerSetup PROPERTIES FIXTURES_SETUP XRServer WORKING_DIRECTORY ${XROOTD_DIR})
+   set_tests_properties(remoteXRServerSetup PROPERTIES FIXTURES_SETUP XRServer WORKING_DIRECTORY ${XROOTD_DIR}
+      ENVIRONMENT "ADIOS2_XROOTD_ACCESSLOG=${XROOTD_ACCESS_LOG}")
    set_tests_properties(remoteXRServerSetup PROPERTIES DEPENDS "generateXRootDConfig")
 
    add_test(NAME remoteXRServerCleanup COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/kill_xrootd.sh )
@@ -276,6 +285,12 @@ if (ADIOS2_HAVE_XRootD)
    add_get_xrremote_tests_helper(WriteReadADIOS2Transport)
    add_get_xrremote_tests_helper(WriteMemorySelectionRead)
    add_get_xrremote_tests_helper(XRootDSimpleFile)
+   add_test(NAME "Remote.BPSelectionGet.RemoteAccuracy.GetXRRemote"
+      COMMAND Test.Engine.BP.SelectionGet.Serial --gtest_filter=BPSelectionGetTest.RemoteAccuracy bp5)
+   set_tests_properties(Remote.BPSelectionGet.RemoteAccuracy.GetXRRemote PROPERTIES
+      FIXTURES_REQUIRED XRServer
+      ENVIRONMENT "DoXRootD=1;XRootDAccessLog=${XROOTD_ACCESS_LOG}"
+      WORKING_DIRECTORY ${XROOTD_DIR})
 endif()
 
 # HTTPS-based remote tests (requires both XRootD for server and CURL for client)
@@ -374,7 +389,8 @@ if (ADIOS2_HAVE_XRootD AND ADIOS2_HAVE_CURL)
    set_tests_properties(generateXRootDHttpConfig PROPERTIES WORKING_DIRECTORY ${XROOTD_HTTPS_DIR})
 
    add_test(NAME remoteXRHttpsServerSetup COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/start_xrootd_http.sh ${XROOTD_SERVER_BINARY} ${XROOTD_HTTPS_DIR} ${XROOTD_HTTP_PORT})
-   set_tests_properties(remoteXRHttpsServerSetup PROPERTIES FIXTURES_SETUP XRHttpsServer WORKING_DIRECTORY ${XROOTD_HTTPS_DIR} TIMEOUT 60)
+   set_tests_properties(remoteXRHttpsServerSetup PROPERTIES FIXTURES_SETUP XRHttpsServer WORKING_DIRECTORY ${XROOTD_HTTPS_DIR} TIMEOUT 60
+      ENVIRONMENT "ADIOS2_XROOTD_ACCESSLOG=${XROOTD_HTTPS_ACCESS_LOG}")
    set_tests_properties(remoteXRHttpsServerSetup PROPERTIES DEPENDS "generateXRootDHttpConfig")
 
    add_test(NAME remoteXRHttpsServerCleanup COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/kill_xrootd_http.sh /tmp/xrootd-http-${XROOTD_HTTP_PORT}.pid)
@@ -387,6 +403,12 @@ if (ADIOS2_HAVE_XRootD AND ADIOS2_HAVE_CURL)
    add_get_xrhttps_xrdcl_tests_helper(WriteReadADIOS2Transport)
    add_get_xrhttps_xrdcl_tests_helper(WriteMemorySelectionRead)
    add_get_xrhttps_xrdcl_tests_helper(XRootDSimpleFile)
+   add_test(NAME "Remote.BPSelectionGet.RemoteAccuracy.GetXRHttps"
+      COMMAND Test.Engine.BP.SelectionGet.Serial --gtest_filter=BPSelectionGetTest.RemoteAccuracy bp5)
+   set_tests_properties(Remote.BPSelectionGet.RemoteAccuracy.GetXRHttps PROPERTIES
+      FIXTURES_REQUIRED XRHttpsServer
+      ENVIRONMENT "DoXRootDHttps=1;XRootDHttpsNoVerify=1;XRootDHttpsHost=localhost:${XROOTD_HTTP_PORT};XRootDAccessLog=${XROOTD_HTTPS_ACCESS_LOG}"
+      WORKING_DIRECTORY ${XROOTD_HTTPS_DIR})
 endif()
 
 if(ADIOS2_HAVE_MPI)
