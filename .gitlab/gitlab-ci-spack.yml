@@ -101,6 +101,7 @@ include:
       status_context: "Frank CI (sanitizers)"
       sync_draft_prs: true
       environment: spackio
+      job_name: github-sync-spack
     rules:
       - if: $CI_SERVER_HOST == "gitlab.spack.io"
   - component: $CI_SERVER_FQDN/dav-sdk/gh-gl-sync/github-sync@~latest
@@ -113,5 +114,6 @@ include:
       status_context: "Frank CI (sanitizers)"
       sync_draft_prs: true
       environment: ornl
+      job_name: github-sync-ornl
     rules:
       - if: $CI_SERVER_HOST == "gitlab.spack.io"
