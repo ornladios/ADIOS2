@@ -302,7 +302,9 @@ void SstReader::BP5PerformGets()
     auto ReadRequests = m_BP5Deserializer->GenerateReadRequests(false, &maxReadSize);
 
     // Every read is outstanding at once, so each one that needs a temporary
-    // gets its own aligned slice of m_ReadArena.
+    // gets its own aligned slice of m_ReadArena, which is kept across steps
+    // and grows to at most Params.ReadArenaLimit.  Temporaries that don't fit
+    // are allocated here and freed when the read is finalized.
     const size_t Align = 64;
     size_t ArenaNeeded = 0;
     for (const auto &Req : ReadRequests)
@@ -310,20 +312,31 @@ void SstReader::BP5PerformGets()
         if (!Req.DestinationAddr)
             ArenaNeeded += (Req.ReadLength + Align - 1) & ~(Align - 1);
     }
-    if (ArenaNeeded > m_ReadArenaSize)
+    if ((ArenaNeeded > m_ReadArenaSize) && (m_ReadArenaSize < Params.ReadArenaLimit))
     {
         // Grow with headroom so small step-to-step variation doesn't move it.
         m_ReadArena.reset();
-        m_ReadArenaSize = ArenaNeeded + ArenaNeeded / 4;
+        m_ReadArenaSize = std::min(ArenaNeeded + ArenaNeeded / 4, Params.ReadArenaLimit);
         m_ReadArena.reset(new char[m_ReadArenaSize]);
     }
+    std::vector<bool> FreeAddr(ReadRequests.size(), false);
     size_t ArenaOffset = 0;
-    for (auto &Req : ReadRequests)
+    for (size_t i = 0; i < ReadRequests.size(); i++)
     {
+        auto &Req = ReadRequests[i];
         if (!Req.DestinationAddr)
         {
-            Req.DestinationAddr = m_ReadArena.get() + ArenaOffset;
-            ArenaOffset += (Req.ReadLength + Align - 1) & ~(Align - 1);
+            const size_t Slice = (Req.ReadLength + Align - 1) & ~(Align - 1);
+            if (ArenaOffset + Slice <= m_ReadArenaSize)
+            {
+                Req.DestinationAddr = m_ReadArena.get() + ArenaOffset;
+                ArenaOffset += Slice;
+            }
+            else
+            {
+                Req.DestinationAddr = (char *)malloc(Req.ReadLength);
+                FreeAddr[i] = true;
+            }
         }
     }
 
@@ -348,9 +361,9 @@ void SstReader::BP5PerformGets()
         }
     }
 
-    for (const auto &Req : ReadRequests)
+    for (size_t i = 0; i < ReadRequests.size(); i++)
     {
-        m_BP5Deserializer->FinalizeGet(Req, false);
+        m_BP5Deserializer->FinalizeGet(ReadRequests[i], FreeAddr[i]);
     }
     m_BP5Deserializer->ClearGetState();
 }

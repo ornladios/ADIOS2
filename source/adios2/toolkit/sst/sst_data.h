@@ -80,6 +80,7 @@ typedef struct _SstStats
     MACRO(SpeculativePreloadMode, SpecPreloadMode, int, SpecPreloadAuto)                           \
     MACRO(SpecAutoNodeThreshold, Int, int, 1)                                                      \
     MACRO(MetadataThreads, Int, int, 8)                                                            \
+    MACRO(ReadArenaLimit, ByteSize, size_t, (size_t)1024 * 1024 * 1024)                            \
     MACRO(ReaderShortCircuitReads, Bool, int, 0)                                                   \
     MACRO(StatsLevel, Int, int, 0)                                                                 \
     MACRO(RemoteGroup, String, char *, NULL)                                                       \
