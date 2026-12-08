@@ -37,6 +37,7 @@
 #include <cerrno>
 #include <climits> // INT_MAX
 #include <complex>
+#include <cstdlib> // strtod
 #include <fcntl.h>
 #include <iostream>
 #include <stdio.h>
@@ -642,9 +643,8 @@ void XrdSsiSvService::ProcessRequest4Me(XrdSsiRequest *rqstP)
                 }
                 else if (HasPrefix(param, "AccuracyNorm="))
                 {
-                    std::size_t pos = param.find("=") + 1;
-                    std::stringstream sstream(param.substr(pos));
-                    sstream >> cur->AccuracyNorm;
+                    // strtod, not operator>>: Linf_norm is infinity, sent as "inf".
+                    cur->AccuracyNorm = std::strtod(param.c_str() + param.find("=") + 1, nullptr);
                 }
                 else if (HasPrefix(param, "AccuracyRelative="))
                 {
@@ -1013,9 +1013,8 @@ void XrdSsiSvService::ProcessRequest4Me(XrdSsiRequest *rqstP)
             }
             else if (HasPrefix(param, "AccuracyNorm="))
             {
-                std::size_t pos = param.find("=") + 1;
-                std::stringstream sstream(param.substr(pos));
-                sstream >> AccuracyNorm;
+                // strtod, not operator>>: Linf_norm is infinity, sent as "inf".
+                AccuracyNorm = std::strtod(param.c_str() + param.find("=") + 1, nullptr);
             }
             else if (HasPrefix(param, "AccuracyRelative="))
             {
