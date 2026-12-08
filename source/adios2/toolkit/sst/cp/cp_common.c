@@ -237,6 +237,10 @@ extern void CP_dumpParams(SstStream Stream, struct _SstParams *Params, int Reade
     fprintf(stderr, "Param -   SpeculativePreloadMode=%s\n",
             SstPreloadModeStr[Params->SpeculativePreloadMode]);
     fprintf(stderr, "Param -   SpecAutoNodeThreshold=%d\n", Params->SpecAutoNodeThreshold);
+    if (ReaderSide)
+    {
+        fprintf(stderr, "Param -   ReadArenaLimit=%zu (bytes)\n", Params->ReadArenaLimit);
+    }
     fprintf(stderr, "Param -   ControlModule=%s\n",
             Params->ControlModule ? Params->ControlModule : " (default - Advanced param)");
 }

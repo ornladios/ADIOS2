@@ -285,6 +285,18 @@ single reader, but only upon request (with a request being initiated
 by the reader doing BeginStep()).  Normal reader-side rules (like
 BeginStep timeouts) and writer-side rules (like queue limit behavior) apply.
 
+18. ``ReadArenaLimit``: Default **1GB**.  Reads that can't go directly
+into application memory are received into temporary buffers.  The
+reader keeps up to this much memory per process between steps for
+those buffers, so that each step reuses the same memory, which avoids
+repeated allocation and can make reads faster, particularly with the
+RDMA data plane.  Temporaries beyond this limit are allocated and freed
+at every step.  The memory is held for the life of the stream, so a
+lower value trades read speed for memory available to the application.
+**0** keeps no memory between steps.  The value is a number of bytes
+with an optional unit, for example **512MB** or **2GB**.  This value
+is interpreted only by the SST Reader engine.
+
  ============================= ===================== ====================================================
   Key                           Value Format          Default and Examples
  ============================= ===================== ====================================================
@@ -304,6 +316,7 @@ BeginStep timeouts) and writer-side rules (like queue limit behavior) apply.
   OpenTimeoutSecs               integer               **60**
   SpeculativePreloadMode        string                **AUTO**, ON, OFF
   SpecAutoNodeThreshold         integer               **1**
+  ReadArenaLimit                integer+units         **1GB**, 0, 512MB
  ============================= ===================== ====================================================
 
 The ``SST_REQUIRE_DATAPLANE`` environment variable names a data plane that must be used, overriding ``DataTransport``.  If that data plane is not available the stream fails to open instead of falling back to another one.  It is intended for validating a system or a build, and it must reach every rank, which some launchers do not do by default.

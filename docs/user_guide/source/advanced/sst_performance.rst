@@ -114,6 +114,14 @@ Tuning settings
      - ``AUTO``, 1
      - Sends all data to every reader without waiting for requests when the reader cohort is
        small.  Only the ``evpath`` data plane implements it; others ignore the request.
+   * - ``ReadArenaLimit``
+     - engine parameter
+     - all
+     - 1GB
+     - The most memory each reader rank keeps between steps for reads that can't go directly to
+       application memory.  Reusing that memory avoids repeated allocation and page faults and
+       helps the ``rdma`` data plane in particular, but the application can't use it.  Lower it,
+       or set 0 to keep none, when the reading application needs the memory.
    * - ``SST_DP_PRELOAD``
      - environment
      - none
@@ -224,6 +232,9 @@ Symptoms and fixes
    * - Writer memory grows step after step
      - No ``QueueLimit`` and readers are slower
      - Set ``QueueLimit`` and choose a ``QueueFullPolicy``.  See `Queueing`_.
+   * - The reading application runs out of memory, or uses more than with ADIOS2 2.12
+     - The reader keeps up to ``ReadArenaLimit`` of read temporaries between steps
+     - Lower ``ReadArenaLimit``, or set it to 0.
    * - The application computes slower while SST is active
      - Background transfers compete for memory bandwidth
      - Expected to some degree; see the interference results in `Reference measurements`_.
