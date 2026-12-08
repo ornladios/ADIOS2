@@ -414,19 +414,19 @@ size_t StringToByteUnits(const std::string &input, const std::string &hint)
     std::string units;
     size_t unitsLength = 2;
 
-    if (EndsWith(input, "gb", true))
+    if (EndsWith(input, "gb", false))
     {
         units = "gb";
     }
-    else if (EndsWith(input, "mb", true))
+    else if (EndsWith(input, "mb", false))
     {
         units = "mb";
     }
-    else if (EndsWith(input, "kb", true))
+    else if (EndsWith(input, "kb", false))
     {
         units = "kb";
     }
-    else if (EndsWith(input, "b", true))
+    else if (EndsWith(input, "b", false))
     {
         units = "b";
         unitsLength = 1;
@@ -440,7 +440,33 @@ size_t StringToByteUnits(const std::string &input, const std::string &hint)
     const std::string number(input.substr(0, input.size() - unitsLength));
     const size_t factor = BytesFactor(units);
 
-    return static_cast<size_t>(std::stoul(number) * factor);
+    unsigned long long value = 0;
+    size_t pos = 0;
+    bool valid = (number.find('-') == std::string::npos);
+    if (valid)
+    {
+        try
+        {
+            value = std::stoull(number, &pos);
+        }
+        catch (...)
+        {
+            valid = false;
+        }
+    }
+    if (valid && (number.find_first_not_of(" \t", pos) != std::string::npos))
+    {
+        valid = false;
+    }
+    if (!valid)
+    {
+        helper::Throw<std::invalid_argument>(
+            "Helper", "adiosString", "StringToByteUnits",
+            "invalid size \"" + input +
+                "\", expected a non-negative integer with optional unit b, kb, mb or gb, " + hint);
+    }
+
+    return static_cast<size_t>(value * factor);
 }
 
 // The design decision is that user-supplied parameters are case-insensitive.
