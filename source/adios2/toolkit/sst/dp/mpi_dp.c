@@ -261,22 +261,22 @@ static uint64_t GetUniqueTaskId()
  */
 static MPI_Comm MpiCohortComm(SMPI_Comm comm)
 {
-    int Size, WorldRank;
-    MPI_Group WorldGroup, CohortGroup;
-    MPI_Comm CohortComm;
+    int size, worldRank;
+    MPI_Group worldGroup, cohortGroup;
+    MPI_Comm cohortComm;
 
-    SMPI_Comm_size(comm, &Size);
-    MPI_Comm_rank(MPI_COMM_WORLD, &WorldRank);
-    int *WorldRanks = malloc(sizeof(int) * Size);
-    SMPI_Allgather(&WorldRank, 1, SMPI_INT, WorldRanks, 1, SMPI_INT, comm);
+    SMPI_Comm_size(comm, &size);
+    MPI_Comm_rank(MPI_COMM_WORLD, &worldRank);
+    int *worldRanks = malloc(sizeof(int) * size);
+    SMPI_Allgather(&worldRank, 1, SMPI_INT, worldRanks, 1, SMPI_INT, comm);
 
-    MPI_Comm_group(MPI_COMM_WORLD, &WorldGroup);
-    MPI_Group_incl(WorldGroup, Size, WorldRanks, &CohortGroup);
-    MPI_Comm_create_group(MPI_COMM_WORLD, CohortGroup, MPI_DP_COHORT_COMM_TAG, &CohortComm);
-    MPI_Group_free(&CohortGroup);
-    MPI_Group_free(&WorldGroup);
-    free(WorldRanks);
-    return CohortComm;
+    MPI_Comm_group(MPI_COMM_WORLD, &worldGroup);
+    MPI_Group_incl(worldGroup, size, worldRanks, &cohortGroup);
+    MPI_Comm_create_group(MPI_COMM_WORLD, cohortGroup, MPI_DP_COHORT_COMM_TAG, &cohortComm);
+    MPI_Group_free(&cohortGroup);
+    MPI_Group_free(&worldGroup);
+    free(worldRanks);
+    return cohortComm;
 }
 
 static void MpiReadReplyHandler(CManager cm, CMConnection conn, void *msg_v, void *client_Data,
@@ -450,16 +450,16 @@ static void MpiConnectWriterPerReader(CP_Services Svcs, DP_WSR_Stream WSR_Stream
     MpiStreamWR StreamWR = StreamWPR->StreamWR;
     SMPI_Comm comm = Svcs->getMPIComm(StreamWR->Stream.CP_Stream);
 
-    int Local = 0, AnyLocal = 0;
+    int local = 0, anyLocal = 0;
     for (int i = 0; i < StreamWPR->Link.CohortSize; i++)
     {
         if (StreamWPR->CohortReaderInfo[i].taskID == StreamWR->Stream.taskID)
         {
-            Local = 1;
+            local = 1;
         }
     }
-    SMPI_Allreduce(&Local, &AnyLocal, 1, SMPI_INT, SMPI_MAX, comm);
-    if (AnyLocal)
+    SMPI_Allreduce(&local, &anyLocal, 1, SMPI_INT, SMPI_MAX, comm);
+    if (anyLocal)
     {
         Svcs->verbose(StreamWR->Stream.CP_Stream, DPSummaryVerbose,
                       "MPI dataplane: reader shares a process with the writer, "
@@ -494,7 +494,7 @@ static void MpiProvideWriterDataToReader(CP_Services Svcs, DP_RS_Stream RS_Strea
 
     /* * Copy of writer contact information (original will not be preserved) */
     StreamRS->CohortWriterInfo = malloc(sizeof(struct _MpiWriterContactInfo) * writerCohortSize);
-    int Local = 0, AnyLocal = 0;
+    int local = 0, anyLocal = 0;
     for (int i = 0; i < writerCohortSize; i++)
     {
         memcpy(&StreamRS->CohortWriterInfo[i], providedWriterInfo[i],
@@ -503,14 +503,14 @@ static void MpiProvideWriterDataToReader(CP_Services Svcs, DP_RS_Stream RS_Strea
         StreamRS->CohortWriterInfo[i].PortName = NULL;
         if (providedWriterInfo[i]->taskID == StreamRS->Stream.taskID)
         {
-            Local = 1;
+            local = 1;
         }
     }
 
     /* must match the check in MpiConnectWriterPerReader */
-    SMPI_Allreduce(&Local, &AnyLocal, 1, SMPI_INT, SMPI_MAX,
+    SMPI_Allreduce(&local, &anyLocal, 1, SMPI_INT, SMPI_MAX,
                    Svcs->getMPIComm(StreamRS->Stream.CP_Stream));
-    if (AnyLocal)
+    if (anyLocal)
     {
         return;
     }
