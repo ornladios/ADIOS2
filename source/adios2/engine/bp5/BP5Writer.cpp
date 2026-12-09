@@ -1838,6 +1838,9 @@ void BP5Writer::InitMetadataTransports()
             {
                 sf << ",\n  \"bucket\": \"" << m_Parameters.S3Bucket << "\"";
             }
+            // The data objects are named after the path this stream was opened
+            // with; a reader that opens it by another path needs this one
+            sf << ",\n  \"object_path\": \"" << m_Name << "\"";
             sf << "\n}\n";
             sf.close();
         }

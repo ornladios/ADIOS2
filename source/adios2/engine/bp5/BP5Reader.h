@@ -94,6 +94,10 @@ private:
 
     /* pool of open transports for data file(s) - may use S3 if DataFileTransport is set */
     std::shared_ptr<FilePool> m_DataFiles;
+    /* The path that the data files are named after: the stream's, or with
+     * DataFileTransport, S3ObjectPath (from the parameter or s3.json), the
+     * path the writer opened */
+    std::string m_DataFilesName;
     /* pool of open transports for metadata file(s) - always local */
     std::shared_ptr<FilePool> m_MetadataFiles;
 
