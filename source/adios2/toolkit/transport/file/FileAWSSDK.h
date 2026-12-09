@@ -169,12 +169,23 @@ private:
         std::string key;
         size_t size;
         size_t cumulativeOffset; // start offset of this object in virtual file
+        std::string etag;        // to tell whether the object changed
     };
     std::vector<SubObject> m_SubObjects;
     size_t m_TotalVirtualSize = 0;
     bool m_IsMultiObjectLayout = false;
 
     void DiscoverSubObjects();
+
+    // As FilePOSIX: whether a read past the end is an error (BP5Reader sets
+    // it once the writer is done), and how long it waits before failing.
+    bool m_FailOnEOF = false;
+    float m_EOFWaitSecs = 30.0f;
+    bool m_EOFConfirmed = false;
+
+    /** List the objects of a multi-object file again until they reach
+     * `end`, or until the wait that FailOnEOF allows is over */
+    void WaitForSubObjects(const size_t end);
 
     /**
      * Check if m_FileDescriptor is -1 after an operation
