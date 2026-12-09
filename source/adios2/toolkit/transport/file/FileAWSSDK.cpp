@@ -1440,9 +1440,16 @@ void FileAWSSDK::FlushWriteBuffer()
     m_NextObjectNumber++;
     // The buffer is done with even if the upload fails. Otherwise closing the
     // file would upload it again, and wait through the SDK's retries again.
-    auto const buffer = std::move(m_WriteBuffer);
+    try
+    {
+        UploadObject(key, m_WriteBuffer.data(), m_WriteBuffer.size());
+    }
+    catch (...)
+    {
+        m_WriteBuffer.clear();
+        throw;
+    }
     m_WriteBuffer.clear();
-    UploadObject(key, buffer.data(), buffer.size());
 }
 
 void FileAWSSDK::DeleteStaleSubObjects(const std::string &base)
@@ -1637,6 +1644,10 @@ void FileAWSSDK::UploadPart(const char *data, size_t size)
     request.SetBody(nullptr);
     if (!outcome.IsSuccess())
     {
+        // Without the part the object can't be completed. Abort the upload,
+        // or closing the file would complete it without the part, and leave
+        // a truncated object.
+        AbortMultipartUpload();
         helper::Throw<std::ios_base::failure>(
             "Toolkit", "transport::file::FileAWSSDK", "UploadPart",
             "Failed to upload part " + std::to_string(m_CurrentPartNumber) + " for " + m_Name +
@@ -1665,9 +1676,16 @@ void FileAWSSDK::UploadBufferedPart()
 
     // As in FlushWriteBuffer: the buffer is done with even if the upload
     // fails, or closing the file would upload it again.
-    auto const buffer = std::move(m_WriteBuffer);
+    try
+    {
+        UploadPart(m_WriteBuffer.data(), m_WriteBuffer.size());
+    }
+    catch (...)
+    {
+        m_WriteBuffer.clear();
+        throw;
+    }
     m_WriteBuffer.clear();
-    UploadPart(buffer.data(), buffer.size());
 }
 
 void FileAWSSDK::CompleteMultipartUpload()
