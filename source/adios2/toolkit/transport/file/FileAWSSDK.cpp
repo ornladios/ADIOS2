@@ -27,7 +27,16 @@ FileAWSSDK::~FileAWSSDK()
 {
     if (m_IsOpen)
     {
-        Close();
+        try
+        {
+            Close();
+        }
+        catch (std::exception const &e)
+        {
+            // An exception leaving a destructor terminates the process.
+            helper::Log("Toolkit", "transport::file::FileAWSSDK", "~FileAWSSDK",
+                        "closing " + m_Name + " failed: " + e.what(), helper::LogMode::WARNING);
+        }
     }
 }
 
@@ -1429,8 +1438,11 @@ void FileAWSSDK::FlushWriteBuffer()
 
     std::string key = m_BaseObjectName + "." + std::to_string(m_NextObjectNumber);
     m_NextObjectNumber++;
-    UploadObject(key, m_WriteBuffer.data(), m_WriteBuffer.size());
+    // The buffer is done with even if the upload fails. Otherwise closing the
+    // file would upload it again, and wait through the SDK's retries again.
+    auto const buffer = std::move(m_WriteBuffer);
     m_WriteBuffer.clear();
+    UploadObject(key, buffer.data(), buffer.size());
 }
 
 void FileAWSSDK::DeleteStaleSubObjects(const std::string &base)
@@ -1651,8 +1663,11 @@ void FileAWSSDK::UploadBufferedPart()
         return;
     }
 
-    UploadPart(m_WriteBuffer.data(), m_WriteBuffer.size());
+    // As in FlushWriteBuffer: the buffer is done with even if the upload
+    // fails, or closing the file would upload it again.
+    auto const buffer = std::move(m_WriteBuffer);
     m_WriteBuffer.clear();
+    UploadPart(buffer.data(), buffer.size());
 }
 
 void FileAWSSDK::CompleteMultipartUpload()
