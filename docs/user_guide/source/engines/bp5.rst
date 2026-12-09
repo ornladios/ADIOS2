@@ -231,6 +231,13 @@ stale data objects from a previous run are deleted. ``Mode::Append`` and ``Appen
 are supported: append discovers existing segments and continues numbering;
 ``AppendAfterSteps`` truncates by deleting segment objects beyond the target step.
 
+The data objects are named after the path the writer opened the stream with (for example
+``run1.bp/data.0.0`` for ``run1.bp``), which ``s3.json`` records as ``object_path``. A reader
+that opens the stream by another path, because the directory was moved or copied, or is opened
+by a relative path or on another mount point, finds the objects through ``s3.json``. A reader
+that sets ``DataFileTransport`` itself does not read ``s3.json``, and can name the writer's
+path with ``S3ObjectPath``. ``S3ObjectPath`` only applies when ``DataFileTransport`` is set.
+
 =============================== ===================== ===========================================================
  **Key**                        **Value Format**      **Default** and Examples
 =============================== ===================== ===========================================================
@@ -242,6 +249,7 @@ are supported: append discovers existing segments and continues numbering;
  S3SecretKey                     string                **""** (falls back to ``AWS_SECRET_ACCESS_KEY``)
  S3SessionToken                  string                **""** (falls back to ``AWS_SESSION_TOKEN``)
  S3DirectUploadThreshold         integer+units         **1MB**
+ S3ObjectPath                    string                **""** (reader only; from ``s3.json``), ``/data/run1.bp``
 =============================== ===================== ===========================================================
 
 

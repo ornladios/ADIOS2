@@ -498,6 +498,11 @@ gtest_add_tests_helper(AccuracyDefaults MPI_NONE BP Engine.BP. .BP5
 )
 daos_gtest_add_tests_helper(AccuracyDefaults MPI_NONE BP Engine.BP. WORKING_DIRECTORY ${DAOS_DIR})
 
+# BP5 only: S3ObjectPath and the s3.json sidecar are BP5's
+gtest_add_tests_helper(MovedStream MPI_NONE BP Engine.BP. .BP5
+  WORKING_DIRECTORY ${BP5_DIR} EXTRA_ARGS "BP5"
+)
+
 # BP3 only for now
 gtest_add_tests_helper(WriteNull MPI_ALLOW BP Engine.BP. .BP3
   WORKING_DIRECTORY ${BP3_DIR} EXTRA_ARGS "BP3"
