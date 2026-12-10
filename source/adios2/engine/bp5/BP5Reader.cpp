@@ -1193,7 +1193,7 @@ void BP5Reader::PerformLocalGets(format::BP5Deserializer::BP5GetContext &ctx)
             {
                 TP startSubfile = NOW();
                 const std::string subFileName =
-                    GetBPSubStreamName(m_Name, SubfileNum, m_Minifooter.HasSubFiles, true);
+                    GetBPSubStreamName(m_DataFilesName, SubfileNum, m_Minifooter.HasSubFiles, true);
                 DataFile = m_DataFiles->Acquire(subFileName);
 
                 TP endSubfile = NOW();
@@ -1279,7 +1279,7 @@ void BP5Reader::PerformLocalGets(format::BP5Deserializer::BP5GetContext &ctx)
             {
                 TP startSubfile = NOW();
                 const std::string subFileName =
-                    GetBPSubStreamName(m_Name, SubfileNum, m_Minifooter.HasSubFiles, true);
+                    GetBPSubStreamName(m_DataFilesName, SubfileNum, m_Minifooter.HasSubFiles, true);
                 DataFile = m_DataFiles->Acquire(subFileName);
 
                 TP endSubfile = NOW();
@@ -1738,6 +1738,10 @@ void BP5Reader::InitTransports()
                     {
                         m_Parameters.S3Bucket = extractField("bucket");
                     }
+                    if (m_Parameters.S3ObjectPath.empty())
+                    {
+                        m_Parameters.S3ObjectPath = extractField("object_path");
+                    }
                     if (m_Parameters.verbose > 0)
                     {
                         std::cout << "BP5Reader: detected s3.json sidecar, DataFileTransport="
@@ -1771,8 +1775,17 @@ void BP5Reader::InitTransports()
         {
             bcastString(m_Parameters.S3Endpoint);
             bcastString(m_Parameters.S3Bucket);
+            bcastString(m_Parameters.S3ObjectPath);
         }
     }
+
+    // The data objects are named after the path the writer opened, which
+    // may not be the one this reader opened: the metadata may have been
+    // moved, or opened by a relative path or another mount point. Data
+    // files in the same directory as the metadata keep the reader's path.
+    m_DataFilesName = (m_Parameters.DataFileTransport.empty() || m_Parameters.S3ObjectPath.empty())
+                          ? m_Name
+                          : m_Parameters.S3ObjectPath;
 
     // Set up data transport parameters - use different transport if DataFileTransport is specified
     Params dataTransportParams;

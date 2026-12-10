@@ -225,9 +225,15 @@ Written to local BP5 directory at Open time:
   "version": 1,
   "transport": "awssdk",
   "endpoint": "https://s3.amazonaws.com",
-  "bucket": "mybucket"
+  "bucket": "mybucket",
+  "object_path": "/data/run1.bp"
 }
 ```
+
+`object_path` is the path the writer opened the stream with, which the data
+objects are named after (`data/run1.bp/data.0.0`, ...). A reader that opens
+the stream by another path uses it to find the objects; the `S3ObjectPath`
+reader parameter overrides it.
 
 ## Append and AppendAfterSteps
 
