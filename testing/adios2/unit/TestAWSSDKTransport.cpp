@@ -4,10 +4,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <ios>
 #include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include <adios2/common/ADIOSTypes.h>
@@ -15,6 +20,10 @@
 #include <adios2/toolkit/transport/file/FileAWSSDK.h>
 
 #include <aws/core/Aws.h>
+#include <aws/core/auth/AWSCredentialsProviderChain.h>
+#include <aws/s3/S3Client.h>
+#include <aws/s3/model/DeleteObjectRequest.h>
+#include <aws/s3/model/PutObjectRequest.h>
 
 #include <gtest/gtest.h>
 
@@ -691,6 +700,357 @@ TEST_F(AWSSDKTransportTest, DISABLED_MultiObjectCrossBoundaryRead)
         }
 
         transport->Close();
+    }
+}
+
+// Test that a read past the objects listed at open waits for the writer to
+// add them, as FilePOSIX waits for a file to grow
+TEST_F(AWSSDKTransportTest, DISABLED_MultiObjectGrowingRead)
+{
+    const std::string objectPath = "testbucket/test_growing.dat";
+    constexpr size_t segmentSize = 100 * 1024;
+    constexpr size_t numSegments = 3;
+    constexpr size_t totalSize = segmentSize * numSegments;
+
+    std::vector<uint8_t> dataWrite(totalSize);
+    for (size_t i = 0; i < totalSize; ++i)
+    {
+        dataWrite[i] = static_cast<uint8_t>((i * 7 + i / 999) % 256);
+    }
+
+    helper::Comm comm = helper::CommDummy();
+    Params params;
+    params["endpoint"] = m_Endpoint;
+    params["s3_object_mode"] = "multi";
+
+    auto writer = std::make_unique<transport::FileAWSSDK>(comm);
+    writer->SetParameters(params);
+    writer->Open(objectPath, Mode::Write);
+    writer->Write(reinterpret_cast<char *>(dataWrite.data()), segmentSize);
+    writer->FinalizeSegment();
+
+    auto reader = std::make_unique<transport::FileAWSSDK>(comm);
+    reader->SetParameters(params);
+    reader->Open(objectPath, Mode::Read);
+    ASSERT_EQ(reader->GetSize(), segmentSize);
+
+    // The rest of the file appears while the reader waits for it
+    std::string writeError;
+    std::thread writing([&]() {
+        try
+        {
+            for (size_t segment = 1; segment < numSegments; ++segment)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                writer->Write(reinterpret_cast<char *>(dataWrite.data() + segment * segmentSize),
+                              segmentSize);
+                writer->FinalizeSegment();
+            }
+        }
+        catch (std::exception &e)
+        {
+            writeError = e.what();
+        }
+    });
+    std::vector<uint8_t> dataRead(totalSize);
+    std::string readError;
+    try
+    {
+        reader->Read(reinterpret_cast<char *>(dataRead.data()), totalSize, 0);
+    }
+    catch (std::exception &e)
+    {
+        readError = e.what();
+    }
+    writing.join();
+    ASSERT_TRUE(writeError.empty()) << writeError;
+    ASSERT_TRUE(readError.empty()) << readError;
+    writer->Close();
+    reader->Close();
+
+    for (size_t i = 0; i < totalSize; ++i)
+    {
+        ASSERT_EQ(dataWrite[i], dataRead[i]) << "Mismatch at byte " << i;
+    }
+}
+
+// Test that with FailOnEOF a read past the objects fails after EOFWaitSecs
+TEST_F(AWSSDKTransportTest, DISABLED_MultiObjectFailOnEOF)
+{
+    const std::string objectPath = "testbucket/test_fail_on_eof.dat";
+    constexpr size_t dataSize = 100 * 1024;
+    std::vector<uint8_t> dataWrite(dataSize, 3);
+
+    helper::Comm comm = helper::CommDummy();
+    Params params;
+    params["endpoint"] = m_Endpoint;
+    params["s3_object_mode"] = "multi";
+    {
+        auto writer = std::make_unique<transport::FileAWSSDK>(comm);
+        writer->SetParameters(params);
+        writer->Open(objectPath, Mode::Write);
+        writer->Write(reinterpret_cast<char *>(dataWrite.data()), dataSize);
+        writer->Close();
+    }
+
+    params["FailOnEOF"] = "true";
+    params["EOFWaitSecs"] = "1";
+    auto reader = std::make_unique<transport::FileAWSSDK>(comm);
+    reader->SetParameters(params);
+    reader->Open(objectPath, Mode::Read);
+
+    std::vector<uint8_t> dataRead(2 * dataSize);
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_THROW(reader->Read(reinterpret_cast<char *>(dataRead.data()), dataRead.size(), 0),
+                 std::ios_base::failure);
+    const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - start;
+    EXPECT_GE(waited.count(), 1.0);
+    EXPECT_LT(waited.count(), 10.0);
+
+    // Once the end is confirmed, a further read fails without waiting again
+    const auto again = std::chrono::steady_clock::now();
+    EXPECT_THROW(reader->Read(reinterpret_cast<char *>(dataRead.data()), dataRead.size(), 0),
+                 std::ios_base::failure);
+    EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - again).count(), 0.5);
+    reader->Close();
+}
+
+// Puts and deletes the objects of a multi-object file directly, to change
+// them under a reader
+class S3Objects
+{
+public:
+    explicit S3Objects(const std::string &endpoint)
+    {
+        Aws::S3::S3ClientConfiguration config;
+        config.endpointOverride = endpoint;
+        config.useVirtualAddressing = false;
+        config.region = "us-east-1";
+#if defined(AWS_SDK_VERSION_MAJOR) &&                                                              \
+    (AWS_SDK_VERSION_MAJOR > 1 ||                                                                  \
+     (AWS_SDK_VERSION_MAJOR == 1 &&                                                                \
+      (AWS_SDK_VERSION_MINOR > 11 ||                                                               \
+       (AWS_SDK_VERSION_MINOR == 11 && AWS_SDK_VERSION_PATCH >= 486))))
+        config.checksumConfig.requestChecksumCalculation =
+            Aws::Client::RequestChecksumCalculation::WHEN_REQUIRED;
+#endif
+        m_Client = std::make_unique<Aws::S3::S3Client>(
+            Aws::Auth::DefaultAWSCredentialsProviderChain().GetAWSCredentials(), config,
+            Aws::Client::AWSAuthV4Signer::PayloadSigningPolicy::Never, false);
+    }
+
+    void Put(const std::string &key, const std::vector<uint8_t> &data)
+    {
+        Aws::S3::Model::PutObjectRequest request;
+        request.SetBucket("testbucket");
+        request.SetKey(key);
+        auto body = Aws::MakeShared<Aws::StringStream>("S3Objects");
+        body->write(reinterpret_cast<const char *>(data.data()), data.size());
+        request.SetBody(body);
+        request.SetContentLength(static_cast<long long>(data.size()));
+        auto outcome = m_Client->PutObject(request);
+        if (!outcome.IsSuccess())
+        {
+            throw std::runtime_error("couldn't put " + key + ": " +
+                                     outcome.GetError().GetMessage());
+        }
+    }
+
+    void Delete(const std::string &key)
+    {
+        Aws::S3::Model::DeleteObjectRequest request;
+        request.SetBucket("testbucket");
+        request.SetKey(key);
+        auto outcome = m_Client->DeleteObject(request);
+        if (!outcome.IsSuccess())
+        {
+            throw std::runtime_error("couldn't delete " + key + ": " +
+                                     outcome.GetError().GetMessage());
+        }
+    }
+
+private:
+    std::unique_ptr<Aws::S3::S3Client> m_Client;
+};
+
+// Writes a multi-object file of one object per segment, segment i filled
+// with the value i + 1
+static void WriteSegments(const std::string &objectPath, const Params &params,
+                          const size_t numSegments, const size_t segmentSize)
+{
+    helper::Comm comm = helper::CommDummy();
+    auto writer = std::make_unique<transport::FileAWSSDK>(comm);
+    writer->SetParameters(params);
+    writer->Open(objectPath, Mode::Write);
+    for (size_t i = 0; i < numSegments; ++i)
+    {
+        std::vector<uint8_t> segment(segmentSize, static_cast<uint8_t>(i + 1));
+        writer->Write(reinterpret_cast<char *>(segment.data()), segment.size());
+        writer->FinalizeSegment();
+    }
+    writer->Close();
+}
+
+// Reads [start, start + size) of a file, and returns the error, if any
+static std::string TryRead(transport::FileAWSSDK &reader, std::vector<uint8_t> &data,
+                           const size_t start)
+{
+    try
+    {
+        reader.Read(reinterpret_cast<char *>(data.data()), data.size(), start);
+    }
+    catch (std::exception &e)
+    {
+        return e.what();
+    }
+    return "";
+}
+
+// Test that a read fails if an object read previously has changed since, even if
+// the objects listed now extend the file
+TEST_F(AWSSDKTransportTest, DISABLED_MultiObjectChangedObject)
+{
+    const std::string objectPath = "testbucket/test_changed_object.dat";
+    const std::string key = "test_changed_object.dat.";
+    constexpr size_t segmentSize = 1024;
+
+    helper::Comm comm = helper::CommDummy();
+    Params params;
+    params["endpoint"] = m_Endpoint;
+    params["s3_object_mode"] = "multi";
+    WriteSegments(objectPath, params, 2, segmentSize);
+
+    params["FailOnEOF"] = "true";
+    params["EOFWaitSecs"] = "5";
+    auto reader = std::make_unique<transport::FileAWSSDK>(comm);
+    reader->SetParameters(params);
+    reader->Open(objectPath, Mode::Read);
+    std::vector<uint8_t> dataRead(2 * segmentSize);
+    ASSERT_EQ(TryRead(*reader, dataRead, 0), "");
+
+    // Same size, different content: only the ETag tells
+    S3Objects objects(m_Endpoint);
+    objects.Put(key + "1", std::vector<uint8_t>(segmentSize, 0xee));
+    objects.Put(key + "2", std::vector<uint8_t>(segmentSize, 3));
+
+    std::vector<uint8_t> next(segmentSize);
+    const std::string error = TryRead(*reader, next, 2 * segmentSize);
+    EXPECT_NE(error.find("changed while it was open"), std::string::npos) << error;
+    reader->Close();
+}
+
+// Test that a read fails if the file is written again while it is open
+TEST_F(AWSSDKTransportTest, DISABLED_MultiObjectRewritten)
+{
+    const std::string objectPath = "testbucket/test_rewritten.dat";
+    constexpr size_t segmentSize = 1024;
+
+    helper::Comm comm = helper::CommDummy();
+    Params params;
+    params["endpoint"] = m_Endpoint;
+    params["s3_object_mode"] = "multi";
+    WriteSegments(objectPath, params, 2, segmentSize);
+
+    Params readParams = params;
+    readParams["FailOnEOF"] = "true";
+    readParams["EOFWaitSecs"] = "5";
+    auto reader = std::make_unique<transport::FileAWSSDK>(comm);
+    reader->SetParameters(readParams);
+    reader->Open(objectPath, Mode::Read);
+    std::vector<uint8_t> dataRead(2 * segmentSize);
+    ASSERT_EQ(TryRead(*reader, dataRead, 0), "");
+
+    // A writer deletes the objects, and writes new ones, of other sizes
+    WriteSegments(objectPath, params, 4, 3 * segmentSize / 4);
+
+    std::vector<uint8_t> next(segmentSize);
+    const std::string error = TryRead(*reader, next, 2 * segmentSize);
+    EXPECT_NE(error.find("changed while it was open"), std::string::npos) << error;
+    reader->Close();
+}
+
+// Test that a listing without an object listed previously isn't used: the read
+// past the objects listed previously fails once EOFWaitSecs is over
+TEST_F(AWSSDKTransportTest, DISABLED_MultiObjectDroppedObject)
+{
+    const std::string objectPath = "testbucket/test_dropped_object.dat";
+    const std::string key = "test_dropped_object.dat.";
+    constexpr size_t segmentSize = 1024;
+
+    helper::Comm comm = helper::CommDummy();
+    Params params;
+    params["endpoint"] = m_Endpoint;
+    params["s3_object_mode"] = "multi";
+    WriteSegments(objectPath, params, 2, segmentSize);
+
+    params["FailOnEOF"] = "true";
+    params["EOFWaitSecs"] = "1";
+    auto reader = std::make_unique<transport::FileAWSSDK>(comm);
+    reader->SetParameters(params);
+    reader->Open(objectPath, Mode::Read);
+    std::vector<uint8_t> dataRead(2 * segmentSize);
+    ASSERT_EQ(TryRead(*reader, dataRead, 0), "");
+
+    // Objects 0, 2 and 3 would make a file long enough for the read
+    S3Objects objects(m_Endpoint);
+    objects.Delete(key + "1");
+    objects.Put(key + "2", std::vector<uint8_t>(segmentSize, 3));
+    objects.Put(key + "3", std::vector<uint8_t>(segmentSize, 4));
+
+    std::vector<uint8_t> next(segmentSize);
+    const auto start = std::chrono::steady_clock::now();
+    const std::string error = TryRead(*reader, next, 2 * segmentSize);
+    const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - start;
+    EXPECT_NE(error, "") << "read " << int(next[0]) << " from a listing without object 1";
+    EXPECT_GE(waited.count(), 1.0);
+    reader->Close();
+}
+
+// Test that a listing with a gap in the object numbers isn't used: the read
+// waits for the missing object
+TEST_F(AWSSDKTransportTest, DISABLED_MultiObjectSkippedObject)
+{
+    const std::string objectPath = "testbucket/test_skipped_object.dat";
+    const std::string key = "test_skipped_object.dat.";
+    constexpr size_t segmentSize = 1024;
+
+    helper::Comm comm = helper::CommDummy();
+    Params params;
+    params["endpoint"] = m_Endpoint;
+    params["s3_object_mode"] = "multi";
+    WriteSegments(objectPath, params, 1, segmentSize);
+
+    auto reader = std::make_unique<transport::FileAWSSDK>(comm);
+    reader->SetParameters(params);
+    reader->Open(objectPath, Mode::Read);
+    std::vector<uint8_t> dataRead(segmentSize);
+    ASSERT_EQ(TryRead(*reader, dataRead, 0), "");
+
+    // Object 2 appears before object 1
+    S3Objects objects(m_Endpoint);
+    objects.Put(key + "2", std::vector<uint8_t>(segmentSize, 3));
+    std::string putError;
+    std::thread putting([&]() {
+        try
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+            objects.Put(key + "1", std::vector<uint8_t>(segmentSize, 2));
+        }
+        catch (std::exception &e)
+        {
+            putError = e.what();
+        }
+    });
+    std::vector<uint8_t> next(segmentSize);
+    const std::string error = TryRead(*reader, next, segmentSize);
+    putting.join();
+    ASSERT_EQ(putError, "");
+    ASSERT_EQ(error, "");
+    reader->Close();
+
+    for (size_t i = 0; i < segmentSize; ++i)
+    {
+        ASSERT_EQ(next[i], 2) << "Mismatch at byte " << i;
     }
 }
 

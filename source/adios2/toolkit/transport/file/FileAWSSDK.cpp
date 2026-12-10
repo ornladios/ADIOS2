@@ -10,6 +10,9 @@
 #include "adios2/helper/adiosString.h"
 #include "adios2/helper/adiosSystem.h"
 
+#include <chrono>
+#include <thread>
+
 namespace adios2
 {
 namespace transport
@@ -108,6 +111,13 @@ void FileAWSSDK::SetParameters(const Params &params)
                 "s3_object_mode must be 'multi' or 'single', got '" + objectModeStr + "'");
         }
     }
+
+    // keys arrive verbatim from direct SetParameters calls but lowercased
+    // through the OpenFile path (LowerCaseParams); accept both
+    helper::GetParameter(params, "FailOnEOF", m_FailOnEOF);
+    helper::GetParameter(params, "failoneof", m_FailOnEOF);
+    helper::GetParameter(params, "EOFWaitSecs", m_EOFWaitSecs);
+    helper::GetParameter(params, "eofwaitsecs", m_EOFWaitSecs);
 
     helper::SetParameterValue("filenameintar", params, m_FileNameInTar);
 
@@ -710,6 +720,15 @@ void FileAWSSDK::Read(char *buffer, size_t size, size_t start)
 {
     WaitForOpen();
 
+    // A writer may still be adding objects to a multi-object file. They are
+    // listed when the file opens, and BP5Reader keeps the file open from step
+    // to step, so a read past those listed waits for more, as FilePOSIX waits
+    // for a file to grow.
+    if (m_IsMultiObjectLayout && !m_IsCached && m_BaseSize == 0)
+    {
+        WaitForSubObjects(((start != MaxSizeT) ? start : m_SeekPos) + size);
+    }
+
     const size_t logicalSize = m_BaseSize > 0 ? m_BaseSize : m_Size;
 
     if (start != MaxSizeT)
@@ -1204,6 +1223,68 @@ void FileAWSSDK::Truncate(const size_t length)
 
 void FileAWSSDK::MkDir(const std::string &fileName) {}
 
+void FileAWSSDK::WaitForSubObjects(const size_t end)
+{
+    // Without FailOnEOF the writer is still active, and the wait has no
+    // limit. With it the wait ends after EOFWaitSecs, as a listing can lag
+    // behind the objects, and the read then fails.
+    //
+    // A writer only adds objects, numbered from 0, so a new listing is
+    // used only if it extends the one before: the objects known already,
+    // unchanged, followed by the next numbers without a gap. A listing that
+    // fails, or misses objects, leaves the old one in place. If a known
+    // object has changed, the file was written again, and the read fails.
+    const std::string prefix = m_ObjectName + ".";
+    auto backoff = std::chrono::milliseconds(1);
+    constexpr auto backoffLimit = std::chrono::milliseconds(500);
+    std::chrono::duration<double> waited(0.0);
+    while (end > m_Size && !(m_FailOnEOF && m_EOFConfirmed))
+    {
+        std::vector<SubObject> subObjects = m_SubObjects;
+        const size_t totalVirtualSize = m_TotalVirtualSize;
+        DiscoverSubObjects();
+        // (A listing that failed part way leaves objects without their offsets.)
+        bool extends = m_SubObjects.size() >= subObjects.size();
+        size_t offset = 0;
+        for (size_t i = 0; extends && i < m_SubObjects.size(); ++i)
+        {
+            extends = m_SubObjects[i].key == prefix + std::to_string(i) &&
+                      m_SubObjects[i].cumulativeOffset == offset;
+            offset += m_SubObjects[i].size;
+        }
+        extends = extends && offset == m_TotalVirtualSize;
+        for (size_t i = 0; extends && i < subObjects.size(); ++i)
+        {
+            if (m_SubObjects[i].size != subObjects[i].size ||
+                m_SubObjects[i].etag != subObjects[i].etag)
+            {
+                helper::Throw<std::ios_base::failure>(
+                    "Toolkit", "transport::file::FileAWSSDK", "Read",
+                    "object " + m_SubObjects[i].key + " of " + m_Name +
+                        " changed while it was open; the file was written again");
+            }
+        }
+        if (!extends)
+        {
+            m_SubObjects = std::move(subObjects);
+            m_TotalVirtualSize = totalVirtualSize;
+        }
+        m_Size = m_TotalVirtualSize;
+        if (end <= m_Size)
+        {
+            return;
+        }
+        if (m_FailOnEOF && waited.count() >= m_EOFWaitSecs)
+        {
+            m_EOFConfirmed = true;
+            return;
+        }
+        std::this_thread::sleep_for(backoff);
+        waited += backoff;
+        backoff = std::min(2 * backoff, backoffLimit);
+    }
+}
+
 void FileAWSSDK::DiscoverSubObjects()
 {
     // List objects with prefix "objectName." to find numbered sub-objects
@@ -1262,6 +1343,7 @@ void FileAWSSDK::DiscoverSubObjects()
             sub.key = key;
             sub.size = static_cast<size_t>(object.GetSize());
             sub.cumulativeOffset = 0; // computed after sorting
+            sub.etag = object.GetETag();
             m_SubObjects.push_back(sub);
         }
 
