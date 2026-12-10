@@ -1054,6 +1054,34 @@ TEST_F(AWSSDKTransportTest, DISABLED_MultiObjectSkippedObject)
     }
 }
 
+// Test that a failed upload is reported once, by Close, and that destroying
+// the transport afterwards neither uploads the data again nor throws
+TEST_F(AWSSDKTransportTest, DISABLED_FailedUploadOnClose)
+{
+    // A bucket that doesn't exist, so that every upload fails
+    const std::string objectPath = "adios2-no-such-bucket/test_failed_upload.dat";
+    constexpr size_t dataSize = 1000;
+    std::vector<uint8_t> dataWrite(dataSize, 1);
+
+    helper::Comm comm = helper::CommDummy();
+    {
+        auto transport = std::make_unique<transport::FileAWSSDK>(comm);
+        Params params;
+        params["endpoint"] = m_Endpoint;
+        params["s3_object_mode"] = "multi";
+        transport->SetParameters(params);
+
+        transport->Open(objectPath, Mode::Write);
+        transport->Write(reinterpret_cast<char *>(dataWrite.data()), dataWrite.size());
+
+        // The buffered data is uploaded, and fails, on Close
+        EXPECT_THROW(transport->Close(), std::ios_base::failure);
+
+        // The transport is still open after the failed Close, so the
+        // destructor closes it again; that must not throw
+    }
+}
+
 } // namespace unit
 } // namespace adios2
 
