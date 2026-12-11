@@ -2498,6 +2498,9 @@ StepStatus BP5Reader::CheckForNewSteps(Seconds timeoutSeconds)
         UpdateBuffer(timeoutInstant, pollSeconds / 10, timeoutSeconds);
         if (m_StepsCount > stepsBefore)
         {
+            // The steps read now may be the writer's last, and their data
+            // reads need to know whether it is done
+            CheckWriterActive();
             break;
         }
         if (!CheckWriterActive())

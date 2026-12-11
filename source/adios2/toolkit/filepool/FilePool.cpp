@@ -183,5 +183,13 @@ std::unique_ptr<PoolableFile> FilePool::Acquire(const std::string &filename, con
 
 void FilePool::SetParameters(const adios2::Params &params)
 {
-    m_TransportParams.insert(params.begin(), params.end());
+    std::lock_guard<std::mutex> lockGuard(PoolMutex);
+    for (const auto &p : params)
+    {
+        m_TransportParams[p.first] = p.second;
+    }
+    for (auto &entry : m_Pool)
+    {
+        entry.second->m_File->SetParameters(params);
+    }
 }
