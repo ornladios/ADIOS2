@@ -117,6 +117,7 @@ public:
     void Release(PoolEntry *obj);
     // Remove all unused pool entries for a given filename, closing their transports.
     void Evict(const std::string &filename);
+    // Applies to the transports already open and to those opened later
     void SetParameters(const adios2::Params &params);
     std::vector<std::shared_ptr<adios2::Transport>> ListOfTransports();
 
