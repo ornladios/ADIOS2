@@ -85,7 +85,8 @@ public:
     virtual void SetBuffer(char *buffer, size_t size);
 
     /**
-     * Set transport parameters
+     * Set transport parameters. May be called more than once, including on an
+     * open transport; settings whose keys are absent are left unchanged.
      * @param parameters transport parameters to set
      */
     virtual void SetParameters(const Params &parameters);

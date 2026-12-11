@@ -250,7 +250,7 @@ void FileHTTPS::SetParameters(const Params &params)
     helper::SetParameterValueInt("verbose", params, m_Verbose, "");
     helper::SetParameterValue("filenameintar", params, m_FileNameInTar);
 
-    std::string recheckStr = "true";
+    std::string recheckStr = m_RecheckMetadata ? "true" : "false";
     helper::SetParameterValue("recheck_metadata", params, recheckStr);
     m_RecheckMetadata = helper::StringTo<bool>(recheckStr, "");
     m_ssl.SetCAFile(m_CAFile);

@@ -37,6 +37,11 @@ void FileAWSSDK::SetParameters(const Params &params)
     // Otherwise, they are set from environment if present
     // Otherwise, they remain at their default value
 
+    const std::string oldEndpoint = m_Endpoint;
+    const std::string oldAccessKeyID = m_accessKeyID;
+    const std::string oldSecretKey = m_secretKey;
+    const std::string oldSessionToken = m_sessionToken;
+
     helper::SetParameterValue("endpoint", params, m_Endpoint);
     if (m_Endpoint.empty())
     {
@@ -121,7 +126,7 @@ void FileAWSSDK::SetParameters(const Params &params)
 
     helper::SetParameterValue("filenameintar", params, m_FileNameInTar);
 
-    std::string recheckStr = "true";
+    std::string recheckStr = m_RecheckMetadata ? "true" : "false";
     helper::SetParameterValue("recheck_metadata", params, recheckStr);
     m_RecheckMetadata = helper::StringTo<bool>(recheckStr, "");
 
@@ -175,6 +180,18 @@ void FileAWSSDK::SetParameters(const Params &params)
     {
         m_NumSubFiles = std::stoi(numSubFilesStr);
     }
+
+    // The client depends only on the endpoint and credentials; keep it unless
+    // one of those changed
+    if (s3Client && m_Endpoint == oldEndpoint && m_accessKeyID == oldAccessKeyID &&
+        m_secretKey == oldSecretKey && m_sessionToken == oldSessionToken)
+    {
+        return;
+    }
+    delete s3Client;
+    s3Client = nullptr;
+    delete s3ClientConfig;
+    s3ClientConfig = nullptr;
 
     core::ADIOS::Global_init_AWS_API();
 
