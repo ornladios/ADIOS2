@@ -42,6 +42,8 @@ public:
     bool VariableMinMax(const VariableBase &variable, size_t step, MinMaxStruct &minmax) final;
 
 private:
+    std::string m_IndexPath;
+    std::string CampaignStorePath() const;
     using Entry = CampaignIndexEntry;
     struct Archive : CampaignData
     {
