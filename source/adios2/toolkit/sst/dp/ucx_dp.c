@@ -1001,6 +1001,7 @@ extern NO_SANITIZE_THREAD CP_DP_Interface LoadUcxDP()
     UcxDPInterface.initWriter = UcxInitWriter;
     UcxDPInterface.initWriterPerReader = UcxInitWriterPerReader;
     UcxDPInterface.provideWriterDataToReader = UcxProvideWriterDataToReader;
+    UcxDPInterface.connectWriterPerReader = NULL;
     UcxDPInterface.readRemoteMemory = (CP_DP_ReadRemoteMemoryFunc)UcxReadRemoteMemory;
     UcxDPInterface.waitForCompletion = UcxWaitForCompletion;
     UcxDPInterface.notifyConnFailure = UcxNotifyConnFailure;
