@@ -366,21 +366,6 @@ std::pair<T, T> Variable<T>::DoMinMax(const size_t step) const
             return minMax;
         }
 
-        if (m_ShapeID == ShapeID::LocalArray)
-        {
-            if (m_BlockID >= blocksInfo.size())
-            {
-                helper::Throw<std::invalid_argument>(
-                    "Core", "Variable", "DoMinMax",
-                    "BlockID " + std::to_string(m_BlockID) +
-                        " does not exist for LocalArray variable " + m_Name +
-                        ", in call to MinMax, Min or Max");
-            }
-            minMax.first = blocksInfo[m_BlockID].Min;
-            minMax.second = blocksInfo[m_BlockID].Max;
-            return minMax;
-        }
-
         const bool isValue =
             ((blocksInfo.front().Shape.size() == 1 &&
               blocksInfo.front().Shape.front() == static_cast<size_t>(LocalValueDim)) ||

@@ -445,6 +445,73 @@ TEST_F(BPBlockStepsVaryingTest, DefaultBlockOnLocalArrayFollowsStep)
     reader.Close();
 }
 
+// Min/Max of a local array cover every block of the step, whatever block is
+// selected.  A block ID selected at an earlier step may not exist at the
+// current one, and AvailableVariables must still report the step's range.
+TEST_F(BPBlockStepsVaryingTest, LocalArrayMinMaxIgnoresBlockSelection)
+{
+    if (MpiSize() > 1)
+    {
+        GTEST_SKIP() << "serial case";
+    }
+    const std::string fname("BPLocalMinMax_" + engineName + ".bp");
+
+    adios2::ADIOS adios;
+    {
+        adios2::IO io = adios.DeclareIO("WriteLocalMinMaxIO");
+        if (!engineName.empty())
+        {
+            io.SetEngine(engineName);
+        }
+        if (!engineParameters.empty())
+        {
+            io.SetParameters(engineParameters);
+        }
+        auto var = io.DefineVariable<int32_t>("l", {}, {}, {2});
+        adios2::Engine writer = io.Open(fname, adios2::Mode::Write);
+        // step 0 has blocks {1,2} and {10,20}, step 1 has only {5,6}
+        const std::vector<int32_t> a = {1, 2};
+        const std::vector<int32_t> b = {10, 20};
+        const std::vector<int32_t> c = {5, 6};
+        writer.BeginStep();
+        writer.Put(var, a.data(), adios2::Mode::Sync);
+        writer.Put(var, b.data(), adios2::Mode::Sync);
+        writer.EndStep();
+        writer.BeginStep();
+        writer.Put(var, c.data(), adios2::Mode::Sync);
+        writer.EndStep();
+        writer.Close();
+    }
+
+    adios2::IO io = adios.DeclareIO("ReadLocalMinMaxIO");
+    if (!engineName.empty())
+    {
+        io.SetEngine(engineName);
+    }
+    adios2::Engine reader = io.Open(fname, adios2::Mode::Read);
+
+    ASSERT_EQ(reader.BeginStep(), adios2::StepStatus::OK);
+    auto var = io.InquireVariable<int32_t>("l");
+    ASSERT_TRUE(var);
+    std::vector<int32_t> got;
+    for (size_t block = 0; block < 2; ++block)
+    {
+        var.SetBlockSelection(block);
+        reader.Get(var, got, adios2::Mode::Sync);
+        EXPECT_EQ(var.Min(), 1);
+        EXPECT_EQ(var.Max(), 20);
+    }
+    reader.EndStep();
+
+    ASSERT_EQ(reader.BeginStep(), adios2::StepStatus::OK);
+    auto vars = io.AvailableVariables();
+    ASSERT_EQ(vars.count("l"), 1u);
+    EXPECT_EQ(vars["l"]["Min"], "5");
+    EXPECT_EQ(vars["l"]["Max"], "6");
+    reader.EndStep();
+    reader.Close();
+}
+
 // A bounding box on a local array is block-relative and its start may be left
 // empty.  The engines decided whether a box had been asked for by testing the
 // start, so an empty one dropped the count and read the whole block, past the
