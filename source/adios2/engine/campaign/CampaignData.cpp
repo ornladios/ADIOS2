@@ -9,6 +9,7 @@
 #include "adios2/helper/adiosType.h"
 
 #include "adios2/helper/adiosString.h"
+#include <filesystem>
 #include <memory>
 #include <sstream>
 #include <unordered_map>
@@ -99,6 +100,20 @@ DataType IndexType(std::string name)
 }
 
 } // namespace
+
+std::string CampaignData::ResolvePath(const std::string &name, const std::string &store)
+{
+    if (!store.empty() && !name.empty() && name.front() != '/' && name.front() != '\\' &&
+        !std::filesystem::path(name).is_absolute() && !std::filesystem::exists(name))
+    {
+        const std::string storedPath = store + PathSeparator + name;
+        if (std::filesystem::exists(storedPath))
+        {
+            return storedPath;
+        }
+    }
+    return name;
+}
 
 void CampaignData::StreamIndex(const std::string &path, size_t batchSize,
                                const std::function<void(CampaignIndex &)> &consume)

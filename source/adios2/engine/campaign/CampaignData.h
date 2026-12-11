@@ -220,6 +220,8 @@ public:
     CampaignData(const CampaignData &) = delete;
     CampaignData &operator=(const CampaignData &) = delete;
 
+    static std::string ResolvePath(const std::string &name, const std::string &store);
+
     // One read-only SQLite connection, used only by the calling thread. Each
     // callback receives at most batchSize owned rows, variables then attributes.
     // The consumer may swap out the batch; no SQLite column pointers escape.
