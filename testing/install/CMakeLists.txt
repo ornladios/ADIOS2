@@ -8,6 +8,21 @@
 #------------------------------------------------------------------------------#
 
 function(add_install_cmake_test name)
+  set(mpi_options)
+  if(WIN32 AND MPI_SKIP_COMPILER_WRAPPER)
+    set(mpi_variables MPI_SKIP_COMPILER_WRAPPER MPI_C_HEADER_DIR MPI_CXX_HEADER_DIR
+      MPI_C_LIB_NAMES MPI_CXX_LIB_NAMES)
+    foreach(lib IN LISTS MPI_C_LIB_NAMES MPI_CXX_LIB_NAMES)
+      list(APPEND mpi_variables "MPI_${lib}_LIBRARY")
+    endforeach()
+    list(REMOVE_DUPLICATES mpi_variables)
+    foreach(var IN LISTS mpi_variables)
+      if(DEFINED ${var})
+        string(REPLACE ";" "\;" value "${${var}}")
+        list(APPEND mpi_options "-D${var}=${value}")
+      endif()
+    endforeach()
+  endif()
   add_test(NAME Install.CMake.${name} COMMAND "${CMAKE_COMMAND}"
     "-DADIOS2_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
     "-DADIOS2_BINARY_DIR=${CMAKE_BINARY_DIR}"
@@ -28,6 +43,7 @@ function(add_install_cmake_test name)
     "-DBUILD_TYPE=$<CONFIG>"
     "-DMPIEXEC_EXECUTABLE=${MPIEXEC_EXECUTABLE}"
     "-DMPIEXEC_EXTRA_FLAGS=${MPIEXEC_EXTRA_FLAGS}"
+    ${mpi_options}
     -P "${CMAKE_CURRENT_SOURCE_DIR}/run_cmake.cmake"
     )
   set_tests_properties(Install.CMake.${name} PROPERTIES
