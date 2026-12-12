@@ -392,6 +392,11 @@ jobs:
           - os: win2025
             image: windows-2025
             compiler: vs2026
+            shared: shared
+            parallel: impi
+          - os: win2025
+            image: windows-2025
+            compiler: vs2026
             parallel: serial
           - os: win2025
             image: windows-2025
@@ -420,6 +425,15 @@ jobs:
         run: gha/scripts/ci/gh-actions/run.sh configure
       - name: Build
         run: gha/scripts/ci/gh-actions/run.sh build
+      - name: Verify parallel HDF5 tests
+        if: matrix.parallel == 'impi'
+        shell: pwsh
+        run: |
+          $output = & "$env:CONDA\condabin\conda.bat" run -n adios2 ctest --test-dir $env:GH_YML_JOBNAME -C Debug -N -R 'Engine[.]HDF5[.].*[.]MPI'
+          $output
+          if ($LASTEXITCODE -ne 0 -or -not ($output | Select-String 'Total Tests: [1-9][0-9]*')) {
+            throw "Parallel HDF5 tests were not discovered"
+          }
       - name: Test
         run: gha/scripts/ci/gh-actions/run.sh test
 
