@@ -225,7 +225,7 @@ Params IO::GetVariableInfo(const std::string &variableName, const std::set<std::
     }
     else if (keysLC.count("max") == 1)
     {
-        info["Max"] = helper::ValueToString(variable.Min());
+        info["Max"] = helper::ValueToString(variable.Max());
     }
     return info;
 }
