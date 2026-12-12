@@ -30,6 +30,12 @@ namespace interop
 std::mutex HDF5Common_MPI_API_Mutex;
 HDF5Common::MPI_API const *HDF5Common_MPI_API;
 
+void SetHDF5Common_MPI_API(HDF5Common::MPI_API const *api)
+{
+    std::lock_guard<std::mutex> guard(HDF5Common_MPI_API_Mutex);
+    HDF5Common_MPI_API = api;
+}
+
 namespace
 {
 

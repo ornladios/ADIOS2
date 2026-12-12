@@ -21,6 +21,21 @@
 
 #include "adios2/helper/adiosLog.h"
 
+namespace
+{
+
+int HDF5ArrayRank(size_t ndim)
+{
+    // An additional dimension stores the step number.
+    if (ndim >= H5S_MAX_RANK)
+    {
+        throw std::invalid_argument("HDF5 array rank exceeds the maximum supported rank");
+    }
+    return static_cast<int>(ndim) + 1;
+}
+
+} // end anonymous namespace
+
 hdf5Stream::hdf5Stream(const std::string &streamName, const adios2::Mode mode, MPI_Comm comm)
 : Stream(streamName, mode), comm(comm)
 {
@@ -94,7 +109,7 @@ hid_t hdf5Stream::hdf5Type(std::string &type)
 
 void hdf5Stream::defineHDF5Array(const std::shared_ptr<VariableInfo> ov)
 {
-    const int ndim = ov->ndim + 1;
+    const int ndim = HDF5ArrayRank(ov->ndim);
     std::vector<hsize_t> maxdims(ndim);
     std::vector<hsize_t> dims(ndim);
     std::vector<hsize_t> count(ndim);
@@ -130,7 +145,7 @@ void hdf5Stream::putHDF5Array(const std::shared_ptr<VariableInfo> ov, size_t ste
     /* note: step starts from 1 */
     const auto it = varmap.find(ov->name);
     hdf5VarInfo &vi = it->second;
-    int ndim = ov->ndim + 1;
+    const int ndim = HDF5ArrayRank(ov->ndim);
     std::vector<hsize_t> start(ndim);
     std::vector<hsize_t> count(ndim);
     std::vector<hsize_t> dims(ndim);
@@ -258,7 +273,7 @@ void hdf5Stream::getHDF5Array(std::shared_ptr<VariableInfo> ov, size_t step)
         dataset = vi.dataset;
         filespace = vi.dataspace;
     }
-    int ndim = ov->ndim + 1;
+    const int ndim = HDF5ArrayRank(ov->ndim);
 
     std::vector<hsize_t> start(ndim);
     std::vector<hsize_t> count(ndim);
