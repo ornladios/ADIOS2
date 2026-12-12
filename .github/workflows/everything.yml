@@ -31,6 +31,7 @@
 name: GitHub Actions
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - master
@@ -71,6 +72,7 @@ jobs:
           echo "::group::Test script output files"
           ls -la *-changed-files.txt
           NUM_CHANGES=$(wc -l < filtered-changed-files.txt)
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then NUM_CHANGES=1; fi
           echo "Number of files changed (filtered): ${NUM_CHANGES}"
           echo "num_code_changes=${NUM_CHANGES}" >> $GITHUB_OUTPUT
 
