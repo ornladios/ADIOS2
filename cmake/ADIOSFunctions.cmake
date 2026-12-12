@@ -89,10 +89,15 @@ function(python_add_test)
         "PYTHONUSERBASE=${CMAKE_BINARY_DIR}"
     )
   else()
+    # ENVIRONMENT is a CMake list; keep Windows path separators inside each entry.
+    set(python_test_path "${ADIOS2_BINARY_DIR}/${CMAKE_INSTALL_PYTHONDIR};$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_py>>;$ENV{PYTHONPATH}")
+    set(python_dll_path "$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_py>>;$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_core>>;$ENV{PATH}")
+    string(REPLACE ";" "\;" python_test_path "${python_test_path}")
+    string(REPLACE ";" "\;" python_dll_path "${python_dll_path}")
     set_property(TEST ${ARGS_NAME} PROPERTY
       ENVIRONMENT
-        "PYTHONPATH=${ADIOS2_BINARY_DIR}/${CMAKE_INSTALL_PYTHONDIR};$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_py>>;$ENV{PYTHONPATH}"
-        "PATH=$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_py>>;$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_core>>;$ENV{PATH}"
+        "PYTHONPATH=${python_test_path}"
+        "PATH=${python_dll_path}"
         "PYTHONUSERBASE=${CMAKE_BINARY_DIR}"
     )
   endif()
