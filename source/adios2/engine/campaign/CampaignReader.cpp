@@ -745,18 +745,7 @@ std::string CampaignReader::SaveRemoteMD(size_t dsIdx, size_t repIdx, adios2::co
 
 void CampaignReader::InitTransports()
 {
-    std::string path = m_Name;
-    if (!std::filesystem::exists(path) && path[0] != '/' && path[0] != '\\' &&
-        !m_Options.campaignstorepath.empty())
-    {
-        std::string path2 = m_Options.campaignstorepath + PathSeparator + m_Name;
-        if (std::filesystem::exists(path2))
-        {
-            path = path2;
-        }
-    }
-
-    m_CampaignData.Open(path);
+    m_CampaignData.Open(CampaignData::ResolvePath(m_Name, m_Options.campaignstorepath));
     m_CampaignData.ReadDatabase();
 
     if (m_Options.verbose > 0)

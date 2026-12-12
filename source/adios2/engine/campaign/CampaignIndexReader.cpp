@@ -387,8 +387,10 @@ void CampaignIndexReader::Init()
         else if (key == "metadatabatchsize")
             batchSize = PositiveParameter(parameter.first, parameter.second);
     }
+    m_IndexPath = CampaignData::ResolvePath(m_Name, CampaignStorePath());
     IndexDefinitionLoader loader(m_IO, this, m_Entries, m_Steps, threads, batchSize);
-    CampaignData::StreamIndex(m_Name, batchSize, [&](CampaignIndex &rows) { loader.Submit(rows); });
+    CampaignData::StreamIndex(m_IndexPath, batchSize,
+                              [&](CampaignIndex &rows) { loader.Submit(rows); });
     loader.Finish();
 }
 
@@ -505,27 +507,33 @@ bool CampaignIndexReader::VariableMinMax(const VariableBase &v, size_t step, Min
     return true;
 }
 
+std::string CampaignIndexReader::CampaignStorePath() const
+{
+    std::string store = m_UserOptions.campaign.campaignstorepath;
+    for (const auto &p : m_IO.m_Parameters)
+        if (helper::LowerCase(p.first) == "campaignstorepath")
+            store = p.second;
+    return store;
+}
+
 CampaignIndexReader::Archive &CampaignIndexReader::OpenArchive(const std::string &name) const
 {
     auto it = m_Archives.find(name);
     if (it != m_Archives.end())
         return *it->second;
 
-    std::string store = m_UserOptions.campaign.campaignstorepath;
-    for (const auto &p : m_IO.m_Parameters)
-        if (helper::LowerCase(p.first) == "campaignstorepath")
-            store = p.second;
     const std::filesystem::path archive(name);
     std::vector<std::filesystem::path> paths;
     if (archive.is_absolute())
         paths.push_back(archive);
     else
     {
+        const auto store = CampaignStorePath();
         if (!store.empty())
             paths.push_back(std::filesystem::path(store) / archive);
         // Indexes can be moved together with their sibling archives. An index
         // within a store may name archives relative to that store's parent.
-        auto parent = std::filesystem::path(m_Name).parent_path();
+        auto parent = std::filesystem::path(m_IndexPath).parent_path();
         paths.push_back(parent / archive);
         paths.push_back(parent.parent_path() / archive);
         paths.push_back(parent / archive.filename());

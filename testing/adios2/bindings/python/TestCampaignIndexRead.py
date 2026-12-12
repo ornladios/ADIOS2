@@ -731,6 +731,31 @@ class TestCampaignIndexRead(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "CampaignIndex: .*time-series"):
                     self.open(parameters={"MetadataThreads": "3", "MetadataBatchSize": "1"})
 
+    def test_campaign_store_lookup(self):
+        self.fixture(embedded=True)
+        store = self.root / "campaign-store"
+        index_dir = store / "indexes"
+        index_dir.mkdir(parents=True)
+        self.index.rename(index_dir / self.index.name)
+        self.archive.rename(index_dir / self.archive.name)
+
+        adios = adios2.Adios()
+        io = adios.declare_io("index")
+        io.set_parameter("CampaignStorePath", str(store))
+        io.set_parameter("hostname", "fixture-local")
+        cwd = Path.cwd()
+        os.chdir(self.root)
+        try:
+            engine = io.open(str(Path("indexes") / self.index.name), adios2.Mode.ReadRandomAccess)
+            try:
+                data = np.zeros(len(self.payload), dtype=np.int8)
+                engine.get(io.inquire_variable(self.name), data, adios2.Mode.Sync)
+                self.assertEqual(data.tobytes(), self.payload)
+            finally:
+                engine.close()
+        finally:
+            os.chdir(cwd)
+
     def test_sources(self):
         for image, embedded, compressed, tar in [
             (False, True, False, False),
