@@ -10,6 +10,11 @@ in
     BASE_SHA=$(jq -r .pull_request.base.sha "${GITHUB_EVENT_PATH}")
     HEAD_SHA=$(jq -r .pull_request.head.sha "${GITHUB_EVENT_PATH}")
     ;;
+  workflow_dispatch)
+    git fetch origin master
+    BASE_SHA=$(git merge-base FETCH_HEAD HEAD)
+    HEAD_SHA=$(git rev-parse HEAD)
+    ;;
   push)
     BASE_SHA=$(jq -r .before "${GITHUB_EVENT_PATH}")
     HEAD_SHA=$(jq -r .after "${GITHUB_EVENT_PATH}")

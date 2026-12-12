@@ -18,6 +18,12 @@ conda.bat config --remove channels defaults
 conda.bat config --system --remove channels defaults
 conda.bat config --show channels
 conda.bat config --set channel_priority strict
-conda.bat env create -f "gha\scripts\ci\gh-actions\conda-env-win.yml"
+$envFile = if ($env:GH_YML_MATRIX_PARALLEL -eq "impi") {
+    "gha\scripts\ci\gh-actions\conda-env-win-impi.yml"
+} else {
+    "gha\scripts\ci\gh-actions\conda-env-win.yml"
+}
+conda.bat env create -f $envFile
+if ($LASTEXITCODE -ne 0) { throw "Failed to create conda environment" }
 conda.bat list --export > "conda-env.txt"
 Write-Host "::endgroup::"

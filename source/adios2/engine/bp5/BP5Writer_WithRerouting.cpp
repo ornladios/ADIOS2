@@ -243,6 +243,8 @@ void BP5Writer::ReroutingCommunicationLoop()
     bool firstIdleMsg = true;
     std::set<int> closeAcksNeeded;
     std::set<int> groupIdlesNeeded;
+    // Consume replies before the next timestep can choose a different coordinator.
+    std::set<int> pendingStatusReplies;
     bool waitingForCloseAcks = false;
 
     // Most sends are currently non-blocking. We use the pool to avoid a
@@ -486,6 +488,7 @@ void BP5Writer::ReroutingCommunicationLoop()
                                 inquiryMsg.m_MsgType = RerouteMessage::MessageType::STATUS_INQUIRY;
                                 inquiryMsg.m_SrcRank = m_RankMPI;
                                 inquiryMsg.m_DestRank = scRank;
+                                pendingStatusReplies.insert(scRank);
                                 lf_SendNonBlocking(inquiryMsg, m_Comm, scRank, m_Profiler);
                             }
                         }
@@ -533,6 +536,7 @@ void BP5Writer::ReroutingCommunicationLoop()
                 }
                 // msg for global coordinator
                 {
+                    pendingStatusReplies.erase(status.Source);
                     size_t subStreamIdx = static_cast<size_t>(message.m_WildCard);
                     int qSize = static_cast<int>(message.m_Size);
                     groupState[subStreamIdx].m_currentStatus =
@@ -823,7 +827,8 @@ void BP5Writer::ReroutingCommunicationLoop()
 
                 workDone = true;
             }
-            else if (result == StateTraversal::SearchResult::FINISHED && groupIdlesNeeded.empty())
+            else if (result == StateTraversal::SearchResult::FINISHED && groupIdlesNeeded.empty() &&
+                     pendingStatusReplies.empty())
             {
                 // We didn't find a reroute candidate pair because all the groups are
                 // done writing, so we can release the subcoords (and ourself) from the
