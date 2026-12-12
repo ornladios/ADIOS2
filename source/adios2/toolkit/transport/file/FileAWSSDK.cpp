@@ -27,7 +27,16 @@ FileAWSSDK::~FileAWSSDK()
 {
     if (m_IsOpen)
     {
-        Close();
+        try
+        {
+            Close();
+        }
+        catch (std::exception const &e)
+        {
+            // An exception leaving a destructor terminates the process.
+            helper::Log("Toolkit", "transport::file::FileAWSSDK", "~FileAWSSDK",
+                        "closing " + m_Name + " failed: " + e.what(), helper::LogMode::WARNING);
+        }
     }
 }
 
@@ -1446,7 +1455,17 @@ void FileAWSSDK::FlushWriteBuffer()
 
     std::string key = m_BaseObjectName + "." + std::to_string(m_NextObjectNumber);
     m_NextObjectNumber++;
-    UploadObject(key, m_WriteBuffer.data(), m_WriteBuffer.size());
+    // The buffer is done with even if the upload fails. Otherwise closing the
+    // file would upload it again, and wait through the SDK's retries again.
+    try
+    {
+        UploadObject(key, m_WriteBuffer.data(), m_WriteBuffer.size());
+    }
+    catch (...)
+    {
+        m_WriteBuffer.clear();
+        throw;
+    }
     m_WriteBuffer.clear();
 }
 
@@ -1642,6 +1661,10 @@ void FileAWSSDK::UploadPart(const char *data, size_t size)
     request.SetBody(nullptr);
     if (!outcome.IsSuccess())
     {
+        // Without the part the object can't be completed. Abort the upload,
+        // or closing the file would complete it without the part, and leave
+        // a truncated object.
+        AbortMultipartUpload();
         helper::Throw<std::ios_base::failure>(
             "Toolkit", "transport::file::FileAWSSDK", "UploadPart",
             "Failed to upload part " + std::to_string(m_CurrentPartNumber) + " for " + m_Name +
@@ -1668,7 +1691,17 @@ void FileAWSSDK::UploadBufferedPart()
         return;
     }
 
-    UploadPart(m_WriteBuffer.data(), m_WriteBuffer.size());
+    // As in FlushWriteBuffer: the buffer is done with even if the upload
+    // fails, or closing the file would upload it again.
+    try
+    {
+        UploadPart(m_WriteBuffer.data(), m_WriteBuffer.size());
+    }
+    catch (...)
+    {
+        m_WriteBuffer.clear();
+        throw;
+    }
     m_WriteBuffer.clear();
 }
 
