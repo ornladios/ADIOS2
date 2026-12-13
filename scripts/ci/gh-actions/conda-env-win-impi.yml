@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Oak Ridge National Laboratory and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: adios2
+variables:
+  CMAKE_PREFIX_PATH: "C:/Miniconda/envs/adios2/Library;$CMAKE_PREFIX_PATH"
+dependencies:
+  - c-blosc2
+  - cmake
+  - hdf5 1.14.* mpi_impi_*
+  - impi-devel
+  - mpi4py
+  - numpy >=1.19,<=2.3.4
+  - python >=3.8,<=3.13
+  - zlib
