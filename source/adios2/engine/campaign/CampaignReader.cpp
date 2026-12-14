@@ -1344,6 +1344,9 @@ CampaignReader::CreateTextVariable(const std::string &name, const size_t len, co
         }
     }
     size_t fileSize = (tarsize > 0 ? tarsize : len);
+    const auto &replica = m_CampaignData.datasets.at(dsIdx).replicas.at(repIdx);
+    if (!replica.textCompression.empty() && replica.textCompression != "none")
+        fileSize = replica.textLength;
     Variable<char> &v =
         m_IO.DefineVariable<char>(name, Dims{fileSize}, Dims{0ULL}, Dims{fileSize}, false);
     v.m_AvailableStepsCount = 1;

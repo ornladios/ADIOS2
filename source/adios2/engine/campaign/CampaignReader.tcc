@@ -128,7 +128,44 @@ void CampaignReader::GetSyncTCC(Variable<T> &variable, T *data)
         if (it != m_CampaignVarInternalInfo.end())
         {
             // TEXT/IMAGE variables expose one-dimensional byte selections.
-            if (it->second.local && !it->second.path.empty())
+            auto &compressedRep =
+                m_CampaignData.datasets.at(it->second.dsIdx).replicas.at(it->second.repIdx);
+            if (!compressedRep.textCompression.empty() && compressedRep.textCompression != "none")
+            {
+                lf_CheckStartCount(variable.m_Name, compressedRep.textLength, variable.m_Start[0],
+                                   variable.m_Count[0]);
+                std::vector<char> stored(it->second.tarsize ? it->second.tarsize
+                                                            : compressedRep.size);
+                if (!compressedRep.files.empty())
+                {
+                    stored.resize(
+                        m_CampaignData.files.at(compressedRep.files.front()).lengthOriginal);
+                    GetVariableFromDB(it->first, it->second.dsIdx, it->second.repIdx,
+                                      variable.m_Type, stored.data());
+                }
+                else if (it->second.local)
+                {
+                    std::ifstream source(it->second.path, std::ios::binary);
+                    source.seekg(it->second.taroffset);
+                    source.read(stored.data(), stored.size());
+                    if (!source)
+                        throw std::runtime_error("Campaign: incomplete compressed text read");
+                }
+                else
+                {
+                    const auto &host = m_CampaignData.hosts.at(compressedRep.hostIdx).hostname;
+                    if (!it->second.params.empty())
+                        ReadRemoteFile(host, it->second.path, it->second.params,
+                                       it->second.taroffset, stored.size(), stored.data());
+                    else
+                        ReadRemoteFile(host, it->second.path, it->second.taroffset, stored.size(),
+                                       stored.data());
+                }
+                auto decoded = DecodeCampaignText(compressedRep, stored);
+                if (variable.m_Count[0])
+                    std::memcpy(data, decoded.data() + variable.m_Start[0], variable.m_Count[0]);
+            }
+            else if (it->second.local && !it->second.path.empty())
             {
                 // local file
                 std::ifstream is(it->second.path, std::ios::binary);
