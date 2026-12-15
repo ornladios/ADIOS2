@@ -18,13 +18,7 @@ on:
           - 'testpypi'
           - 'pypi'
 
-  pull_request:
-  push:
-    branches:
-      - master
-      - release_[0-9]+
-    tags:
-      - v[0-9]+.[0-9]+.[0-9]+*
+  # TEMP: pull_request and push triggers removed
   release:
     types:
       - published
