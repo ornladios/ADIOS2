@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
+
 #include <assert.h>
 #include <ctype.h>
 #include <errno.h>
@@ -14,6 +18,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#ifdef __linux__
+#include <dirent.h>
+#include <limits.h>
+#endif
 
 #include "adios2/common/ADIOSConfig.h"
 #include <atl.h>
@@ -405,6 +414,135 @@ static char const *get_preferred_domain(struct _SstParams *Params)
     }
 }
 
+#ifdef __linux__
+#define MAX_NUMA_NICS 16
+#define MAX_NIC_NAME 64
+static char numa_local_domain[MAX_NIC_NAME];
+
+static int in_comma_list(char const *list, char const *name)
+{
+    size_t len = strlen(name);
+    while (list)
+    {
+        if (strncmp(list, name, len) == 0 && (list[len] == ',' || list[len] == '\0'))
+        {
+            return 1;
+        }
+        list = strchr(list, ',');
+        if (list)
+        {
+            list++;
+        }
+    }
+    return 0;
+}
+
+static int compare_nic_names(const void *a, const void *b) { return strcmp(a, b); }
+
+/*
+ * Pick a Slingshot (cxi) NIC in the NUMA domain of the first CPU this process may run on.  When
+ * several NICs share the domain, spread processes over them by node-local rank.  Leaves
+ * numa_local_domain empty if no NIC is found.
+ */
+static void find_numa_local_domain(void)
+{
+    char names[MAX_NUMA_NICS][MAX_NIC_NAME];
+    char path[PATH_MAX];
+    char const *slingshot_devices = getenv("SLINGSHOT_DEVICES");
+    char const *rank_vars[] = {"PALS_LOCAL_RANKID", "SLURM_LOCALID", "OMPI_COMM_WORLD_LOCAL_RANK",
+                               "MPI_LOCALRANKID"};
+    cpu_set_t mask;
+    struct dirent *ent;
+    DIR *dir;
+    int cpu, node = -1, count = 0, local_rank = 0;
+
+    if (sched_getaffinity(0, sizeof(mask), &mask) != 0)
+    {
+        return;
+    }
+    for (cpu = 0; cpu < CPU_SETSIZE && !CPU_ISSET(cpu, &mask); cpu++)
+        ;
+    if (cpu == CPU_SETSIZE)
+    {
+        return;
+    }
+    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d", cpu);
+    if (!(dir = opendir(path)))
+    {
+        return;
+    }
+    while ((ent = readdir(dir)) && (sscanf(ent->d_name, "node%d", &node) != 1))
+        ;
+    closedir(dir);
+    if (!ent)
+    {
+        return;
+    }
+
+    if (!(dir = opendir("/sys/class/cxi")))
+    {
+        return;
+    }
+    while ((ent = readdir(dir)) && count < MAX_NUMA_NICS)
+    {
+        int nic_node = -1;
+        FILE *f;
+        if (ent->d_name[0] == '.' || strlen(ent->d_name) >= MAX_NIC_NAME)
+        {
+            continue;
+        }
+        /* A device is usable only if the job was given it. */
+        if (slingshot_devices && !in_comma_list(slingshot_devices, ent->d_name))
+        {
+            continue;
+        }
+        snprintf(path, sizeof(path), "/sys/class/cxi/%s/device/numa_node", ent->d_name);
+        if ((f = fopen(path, "r")))
+        {
+            if (fscanf(f, "%d", &nic_node) == 1 && nic_node == node)
+            {
+                strcpy(names[count++], ent->d_name);
+            }
+            fclose(f);
+        }
+    }
+    closedir(dir);
+    if (count == 0)
+    {
+        return;
+    }
+
+    qsort(names, count, MAX_NIC_NAME, compare_nic_names);
+    for (size_t i = 0; i < sizeof(rank_vars) / sizeof(rank_vars[0]); i++)
+    {
+        char const *value = getenv(rank_vars[i]);
+        if (value)
+        {
+            local_rank = atoi(value);
+            break;
+        }
+    }
+    if (local_rank < 0)
+    {
+        local_rank = 0;
+    }
+    strcpy(numa_local_domain, names[local_rank % count]);
+}
+
+/*
+ * Default NIC when neither DataInterface nor FABRIC_IFACE is set: one in this process's NUMA
+ * domain, or NULL if none is found.
+ */
+static char const *get_numa_local_domain(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, find_numa_local_domain);
+    return numa_local_domain[0] ? numa_local_domain : NULL;
+}
+#else
+static char const *get_numa_local_domain(void) { return NULL; }
+#endif
+
 static void init_fabric(struct fabric_state *fabric, struct _SstParams *Params, CP_Services Svcs,
                         void *CP_Stream, char const *ifname)
 {
@@ -486,6 +624,10 @@ static void init_fabric(struct fabric_state *fabric, struct _SstParams *Params, 
     if (!ifname)
     {
         ifname = get_preferred_domain(Params);
+    }
+    if (!ifname)
+    {
+        ifname = get_numa_local_domain();
     }
 
     fabric->info = NULL;
@@ -572,6 +714,8 @@ static void init_fabric(struct fabric_state *fabric, struct _SstParams *Params, 
         fabric->info = NULL;
         return;
     }
+    Svcs->verbose(CP_Stream, DPPerRankVerbose, "using provider %s, domain %s.\n",
+                  info->fabric_attr->prov_name, info->domain_attr->name);
 
     if (info->mode & FI_CONTEXT2)
     {
@@ -1110,6 +1254,10 @@ static int get_cxi_auth_key_from_env(CP_Services Svcs, void *CP_Stream, struct _
     if ((preferred_device && strncmp("cxi", preferred_device, 3) != 0) || !slingshot_devices)
     {
         return EXIT_FAILURE;
+    }
+    if (!preferred_device)
+    {
+        preferred_device = get_numa_local_domain();
     }
 
     /*

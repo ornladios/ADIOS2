@@ -53,9 +53,8 @@ covers what to do when something still looks wrong.
    VNI, and writer and reader need one in common.  `Platform notes`_ gives the launcher flags.
 #. **Bind ranks to cores and choose reader ranks per node from the NIC count.**  On nodes with one
    NIC, one reader rank reached line rate in every measured case.  On nodes with several NICs, use
-   at least one reader rank per NIC and, with ``rdma``, set ``FABRIC_IFACE`` per rank, on writers
-   and readers, to a NIC in that rank's NUMA domain (`Choosing a NIC per rank`_).  Without it,
-   every rank on a node uses the same NIC.
+   at least one reader rank per NIC.  With ``rdma``, each rank uses a NIC in its NUMA domain
+   by default, which works only if ranks are bound to cores (`Choosing a NIC per rank`_).
 #. **Decide on a queue bound.**  By default the writer queues steps without limit, so a reader that
    falls behind makes writer memory grow.  Choose ``QueueLimit`` and ``QueueFullPolicy`` to fit
    the writer's memory and what the workflow can tolerate (`Queueing`_).
@@ -86,11 +85,8 @@ Tuning settings
    * - ``FABRIC_IFACE`` / ``DataInterface``
      - environment / engine parameter
      - rdma
-     - Slingshot: first entry of ``SLINGSHOT_DEVICES``.  Otherwise a device from libfabric's
-       list
-     - Selects the NIC by libfabric domain name, as ``fi_info`` prints it.  Setting it per
-       rank to a NIC in the rank's NUMA domain spreads traffic over all NICs.  A NIC in another
-       NUMA domain cost about 22% on Frontier.
+     - Slingshot: a NIC in the rank's NUMA domain.  Otherwise a device from libfabric's list
+     - Selects the NIC by libfabric domain name, as ``fi_info`` prints it.
    * - ``FABRIC_PROGRESS_THREAD``
      - environment
      - rdma
@@ -134,34 +130,19 @@ Choosing a NIC per rank
 
 In the ``rdma`` data plane each rank opens its endpoint on the NIC named by its own
 ``FABRIC_IFACE`` (or the ``DataInterface`` engine parameter), given as a libfabric domain
-name.  If neither is set, it uses the first entry of ``SLINGSHOT_DEVICES`` on Slingshot systems,
-and otherwise picks from the devices libfabric lists for a supported provider.  A writer rank
-publishes that endpoint's address, so its own setting decides which NIC serves its data.  A reader
-rank issues its reads from its own endpoint, so its own setting decides which NIC receives them.
-Set it on both sides.
+name.  A writer rank publishes that endpoint's address, so its own setting decides which NIC
+serves its data.  A reader rank issues its reads from its own endpoint, so its own setting decides
+which NIC receives them.
 
-This wrapper finds the NUMA domain of the first CPU the rank is bound to and picks a Slingshot
-NIC in that domain, spreading ranks by local rank when the domain has several NICs:
+If neither is set, on Slingshot systems each rank finds the NUMA domain of the first CPU it may
+run on and uses a NIC listed in ``SLINGSHOT_DEVICES`` that is in that domain.  When several NICs
+share the domain, ranks are spread over them by node-local rank (``PALS_LOCAL_RANKID``,
+``SLURM_LOCALID``, ``OMPI_COMM_WORLD_LOCAL_RANK`` or ``MPI_LOCALRANKID``).  Otherwise the data
+plane picks from the devices libfabric lists for a supported provider.
 
-.. code-block:: bash
-
-   #!/bin/bash
-   # Use a Slingshot NIC attached to the NUMA domain of this rank's first CPU.  When several NICs
-   # share that domain, spread ranks over them by local rank.
-   cpu=$(taskset -cp $$ | sed 's/.*: //; s/[,-].*//')
-   node=$(ls -d /sys/devices/system/cpu/cpu$cpu/node* | head -1); node=${node##*node}
-   nics=()
-   for d in /sys/class/cxi/cxi*; do
-       [ "$(cat $d/device/numa_node)" = "$node" ] && nics+=($(basename $d))
-   done
-   lr=${PALS_LOCAL_RANKID:-${SLURM_LOCALID:-0}}
-   [ ${#nics[@]} -gt 0 ] && export FABRIC_IFACE=${nics[$(( lr % ${#nics[@]} ))]}
-   exec "$@"
-
-Launch it in front of the application, for example ``srun ... numanic.sh ./app``, on writer and
-reader ranks.  It relies on ranks being bound to cores, for example with
-``srun -c7 --threads-per-core=1`` on Frontier and ``mpiexec --cpu-bind depth`` on Aurora.  If no
-NIC is in the rank's domain it leaves ``FABRIC_IFACE`` unset.
+This relies on ranks being bound to cores, for example with ``srun -c7 --threads-per-core=1`` on
+Frontier and ``mpiexec --cpu-bind depth`` on Aurora.  An unbound rank may run on every CPU, so it
+uses a NIC in the domain of CPU 0.
 
 MPICH's NIC policy (``MPICH_OFI_NIC_POLICY``) applies only to MPI traffic.  SST opens its own
 endpoints, so that setting does not move them.
@@ -220,8 +201,8 @@ Symptoms and fixes
      - Frontier: ``srun --network=single_node_vni,job_vni``.  Perlmutter: the same, and submit
        the job with ``sbatch --network=job_vni``.  Aurora: ``mpiexec --single-node-vni``.
    * - More reader ranks per node do not help
-     - All ranks share the first NIC
-     - Set ``FABRIC_IFACE`` per rank to a NUMA-local NIC.
+     - Ranks are not bound to cores, so they all pick a NIC in the domain of CPU 0
+     - Bind ranks to cores (`Choosing a NIC per rank`_).
    * - Readers wait in ``BeginStep`` most of the time
      - The writer is the bottleneck
      - Look at the writer's ``Put``/``EndStep`` time and its computation, not at the network.
@@ -261,8 +242,8 @@ Frontier (OLCF)
    * - Launch
      - Writer and reader as separate ``srun`` steps, each with
        ``--network=single_node_vni,job_vni --exclusive``.  Only one job step can use a node at a
-       time, so put writer and reader on different nodes.  Use the wrapper in
-       `Choosing a NIC per rank`_ on writer and reader ranks.
+       time, so put writer and reader on different nodes.  Bind ranks to cores, for example with
+       ``-c7 --threads-per-core=1``, so each picks a NUMA-local NIC.
 
 Aurora (ALCF)
 -------------
@@ -280,8 +261,8 @@ Aurora (ALCF)
    * - Launch
      - Writer and reader as separate ``mpiexec`` launches, each with
        ``--genvall --single-node-vni``.  Launches sharing a node can collide on a CXI PID, so put
-       writer and reader on different nodes.  Use the wrapper in `Choosing a NIC per rank`_ on
-       writer and reader ranks.
+       writer and reader on different nodes.  Bind ranks with ``--cpu-bind depth`` so each picks
+       a NUMA-local NIC.
 
 Perlmutter (NERSC)
 ------------------
@@ -403,8 +384,8 @@ Results by system
      - Interference
    * - Frontier
      - 1 reader rank: 19.4 GiB/s (NIC bound)
-     - 8 or 16 writer nodes.  1 reader rank: 14 GiB/s, 18 GiB/s on a NUMA-local NIC.  16
-       NUMA-matched reader ranks: 58 GiB/s.
+     - 8 or 16 writer nodes.  1 reader rank: 18 GiB/s.  16 NUMA-matched reader ranks:
+       58 GiB/s.
      - The writer's compute kernel ran 7.5% slower while SST moved data (memory-bound kernel),
        1.5% slower (cache-resident kernel).
    * - Aurora
@@ -445,8 +426,7 @@ Decoupling adds a round trip per step
 
 One reader rank sees one NIC
    A single reader process uses a single NIC, so a one-to-one test cannot show what spreading
-   ranks over a node's NICs does.  On Frontier, 16 reader ranks spread over the 4 NICs read about
-   58 GiB/s per node, against about 14 GiB/s for one rank on the default NIC.
+   ranks over a node's NICs does.
 
 Interference depends on the application
    Background transfers compete with the application for memory bandwidth, not only for the
