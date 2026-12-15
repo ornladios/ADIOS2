@@ -77,7 +77,7 @@ jobs:
       - name: Generate common version file
         run: cmake -P scripts/ci/gh-actions/config/adios-version.cmake && echo VERSION.TXT
       - name: Build wheels (abi3 only on pull requests)
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
           CIBW_BEFORE_ALL: yum install -y libcurl-devel openssl-devel libsodium-devel
           # cp312 is the abi3 wheel (valid for all CPython >= 3.12), cp314t is
@@ -109,7 +109,7 @@ jobs:
       - name: Generate common version file
         run: cmake -P scripts/ci/gh-actions/config/adios-version.cmake && echo VERSION.TXT
       - name: Build adios2-mpi wheels (abi3 only on pull requests)
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           package-dir: packaging/adios2-mpi
         env:
@@ -142,7 +142,7 @@ jobs:
       - name: Generate common version file
         run: cmake -P scripts/ci/gh-actions/config/adios-version.cmake && echo VERSION.TXT
       - name: Build wheels (abi3 only on pull requests)
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
           CIBW_BEFORE_ALL: brew install openssl libsodium
           CIBW_BUILD: >-
