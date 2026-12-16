@@ -88,12 +88,28 @@ function(python_add_test)
         "PYTHONPATH=${ADIOS2_BINARY_DIR}/${CMAKE_INSTALL_PYTHONDIR}:$ENV{PYTHONPATH}"
         "PYTHONUSERBASE=${CMAKE_BINARY_DIR}"
     )
-  else()
+  elseif(CMAKE_VERSION VERSION_LESS 3.22)
+    # ENVIRONMENT_MODIFICATION is not available before CMake 3.22.  Note that
+    # the ;-separated PATH below is split by the ENVIRONMENT list, so only its
+    # first entry is kept.
     set_property(TEST ${ARGS_NAME} PROPERTY
       ENVIRONMENT
         "PYTHONPATH=${ADIOS2_BINARY_DIR}/${CMAKE_INSTALL_PYTHONDIR};$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_py>>;$ENV{PYTHONPATH}"
         "PATH=$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_py>>;$<SHELL_PATH:$<TARGET_FILE_DIR:adios2_core>>;$ENV{PATH}"
         "PYTHONUSERBASE=${CMAKE_BINARY_DIR}"
+    )
+  else()
+    # ENVIRONMENT is a ;-separated list, and the ;-separated Windows PATH gets
+    # split by it (keeping only its first entry), which hides the MPI and
+    # ADIOS2 DLLs from the Python tests.  ENVIRONMENT_MODIFICATION prepends to
+    # the inherited value instead; each operation is applied in order.
+    set_property(TEST ${ARGS_NAME} PROPERTY ENVIRONMENT "PYTHONUSERBASE=${CMAKE_BINARY_DIR}")
+    set_property(TEST ${ARGS_NAME} PROPERTY
+      ENVIRONMENT_MODIFICATION
+        "PYTHONPATH=path_list_prepend:$<TARGET_FILE_DIR:adios2_py>"
+        "PYTHONPATH=path_list_prepend:${ADIOS2_BINARY_DIR}/${CMAKE_INSTALL_PYTHONDIR}"
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:adios2_core>"
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:adios2_py>"
     )
   endif()
 endfunction()
