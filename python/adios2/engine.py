@@ -142,10 +142,14 @@ class Engine:
         else:
             if ADIOS2_HAS_CUPY:
                 if isinstance(content, cp.ndarray):
+                    if not content.flags.c_contiguous:
+                        raise ValueError(f"array for {variable.name()} is not C-contiguous")
                     self.impl.Put(variable.impl, content.data.ptr, mode)
                     return
             if ADIOS2_HAS_TORCH:
                 if isinstance(content, torch.Tensor):
+                    if not content.is_contiguous():
+                        raise ValueError(f"array for {variable.name()} is not C-contiguous")
                     self.impl.Put(variable.impl, content.data_ptr(), mode)
                     return
             raise ValueError
@@ -180,10 +184,14 @@ class Engine:
 
         if ADIOS2_HAS_CUPY:
             if isinstance(content, cp.ndarray):
+                if not content.flags.c_contiguous:
+                    raise ValueError(f"array for {variable.name()} is not C-contiguous")
                 self.impl.Get(variable.impl, content.data.ptr, mode)
                 return None
         if ADIOS2_HAS_TORCH:
             if isinstance(content, torch.Tensor):
+                if not content.is_contiguous():
+                    raise ValueError(f"array for {variable.name()} is not C-contiguous")
                 self.impl.Get(variable.impl, content.data_ptr(), mode)
                 return None
         return self.impl.Get(variable.impl, mode)
