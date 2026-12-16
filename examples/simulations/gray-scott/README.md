@@ -113,6 +113,40 @@ Edit settings.json to change the parameters for the simulation.
 
 Decomposition is automatically determined by MPI_Dims_create.
 
+#### Rectilinear (non-uniform) grids
+
+By default the grid is uniform with unit spacing. Setting `"grid_type": "rectilinear"`
+runs the same finite-volume scheme on a rectilinear grid whose cell widths vary smoothly
+along each axis (see `simulation/settings-rectilinear.json`). The solution is cell-centered;
+the cell-center coordinates are written as variables `coords_x`, `coords_y`, `coords_z`
+(`L` values each) next to `U` and `V`, and the Fides data model is `rectilinear` with
+`U`/`V` as point data at those positions (so the visualized domain spans first to last cell center).
+The `vtk.xml` ImageData attribute is not written for rectilinear grids.
+
+| Key             | Description                                                                  |
+|-----------------|------------------------------------------------------------------------------|
+| grid_type       | `uniform` (default) or `rectilinear`                                         |
+| domain_size     | Physical edge length of the cubic domain (default: `L`, i.e. unit spacing)   |
+| stretch         | In [0,1). 0 = uniform. Face positions are `x(s) = D*(s + stretch*sin(2 pi s)/(2 pi))`, so the center is refined and the edge coarsened; center/edge spacing ratio is `(1-stretch)/(1+stretch)` |
+| seed_half_width | Half-width of the initial U/V seed cube in physical units (default: 6 cells' worth) |
+
+Notes:
+
+- `Du`/`Dv` keep their original meaning (the 7-point stencil carries a 1/6 factor), now in the
+  physical units of `domain_size`. With `stretch=0` and `domain_size=L` results match the
+  uniform code to round-off.
+- The seed is placed by physical position, so keep `domain_size` fixed when changing `L`
+  to refine the same problem.
+- Explicit time stepping is limited by the smallest cell. The simulation prints a warning
+  if `dt` exceeds the stability limit for the chosen grid.
+- `noise` is still added per cell, independent of cell size.
+- Periodic boundaries are preserved: the coordinate map is periodic in its spacing.
+- `test-rectilinear.py <gray-scott-binary>` runs small regression checks (stretch=0 vs uniform,
+  1 vs 4 ranks, restart, conservation). Needs numpy and the adios2 Python module.
+- To view the result without Fides, `plot/gs2vtr.py gs.bp [outdir]` converts every output step to a
+  VTK RectilinearGrid (`.vtr`) plus a `.pvd` time series that ParaView opens directly
+  (needs numpy and the adios2 Python module).
+
 #### Examples
 
 | D_u | D_v | F    | k      | Output                         |

@@ -6,6 +6,8 @@
 
 #include "gray-scott.h"
 
+#include <algorithm>
+#include <cmath>
 #include <mpi.h>
 #include <random>
 #include <stdexcept> // runtime_error
@@ -27,6 +29,7 @@ GrayScott::~GrayScott()
 void GrayScott::init()
 {
     init_mpi();
+    init_grid();
     init_field();
 }
 
@@ -79,6 +82,81 @@ void GrayScott::data_noghost(const std::vector<double> &data, double *data_no_gh
     data_no_ghost_common(data, data_no_ghost);
 }
 
+double GrayScott::face_pos(long j) const
+{
+    // x(s) = D * (s + a*sin(2 pi s)/(2 pi)), s = j/L. dx/ds = D*(1 + a*cos(2 pi s)),
+    // so the spacing is smallest at the domain center and periodic in j.
+    const double pi = 3.14159265358979323846;
+    const double s = static_cast<double>(j) / static_cast<double>(settings.L);
+    return domain_L * (s + stretch_a * std::sin(2.0 * pi * s) / (2.0 * pi));
+}
+
+std::vector<double> GrayScott::face_coords(int axis) const
+{
+    (void)axis; // same mapping on all axes
+    std::vector<double> f(settings.L + 1);
+    for (size_t j = 0; j <= settings.L; j++)
+        f[j] = face_pos(static_cast<long>(j));
+    return f;
+}
+
+std::vector<double> GrayScott::center_coords(int axis) const
+{
+    (void)axis;
+    std::vector<double> c(settings.L);
+    for (size_t j = 0; j < settings.L; j++)
+        c[j] = 0.5 * (face_pos(static_cast<long>(j)) + face_pos(static_cast<long>(j) + 1));
+    return c;
+}
+
+void GrayScott::init_grid()
+{
+    rectilinear = (settings.grid_type == "rectilinear");
+    domain_L = settings.domain_size > 0.0 ? settings.domain_size : static_cast<double>(settings.L);
+    stretch_a = rectilinear ? settings.stretch : 0.0;
+
+    const size_t sz[3] = {size_x, size_y, size_z};
+    const size_t off[3] = {offset_x, offset_y, offset_z};
+    for (int a = 0; a < 3; a++)
+    {
+        const size_t n = sz[a] + 2;
+        cen[a].assign(n, 0.0);
+        wid[a].assign(n, 0.0);
+        lm[a].assign(n, 0.0);
+        lp[a].assign(n, 0.0);
+        for (size_t i = 0; i < n; i++)
+        {
+            const long g = static_cast<long>(off[a]) + static_cast<long>(i) - 1;
+            const double f0 = face_pos(g), f1 = face_pos(g + 1);
+            cen[a][i] = 0.5 * (f0 + f1);
+            wid[a][i] = f1 - f0;
+        }
+        for (size_t i = 1; i + 1 < n; i++)
+        {
+            lm[a][i] = 1.0 / (wid[a][i] * (cen[a][i] - cen[a][i - 1]));
+            lp[a][i] = 1.0 / (wid[a][i] * (cen[a][i + 1] - cen[a][i]));
+        }
+    }
+}
+
+double GrayScott::max_stable_dt() const
+{
+    // Gershgorin bound on the diffusion operator: its eigenvalues are >= -2*sum_axes(lm+lp),
+    // so explicit Euler needs dt * Deff * 2*sum_axes(lm+lp) <= 2, where Deff = max(Du,Dv)/6
+    // (the factor 1/6 is inherited from the original 7-point stencil normalization).
+    const double deff = std::max(settings.Du, settings.Dv) / 6.0;
+    double worst = 0.0;
+    for (size_t z = 1; z <= size_z; z++)
+        for (size_t y = 1; y <= size_y; y++)
+            for (size_t x = 1; x <= size_x; x++)
+            {
+                const double r = lm[0][x] + lp[0][x] + lm[1][y] + lp[1][y] + lm[2][z] + lp[2][z];
+                worst = std::max(worst, r);
+            }
+    MPI_Allreduce(MPI_IN_PLACE, &worst, 1, MPI_DOUBLE, MPI_MAX, comm);
+    return worst > 0.0 ? 1.0 / (deff * worst) : 0.0;
+}
+
 void GrayScott::init_field()
 {
     const int V = static_cast<int>((size_x + 2) * (size_y + 2) * (size_z + 2));
@@ -86,6 +164,29 @@ void GrayScott::init_field()
     v.resize(V, 0.0);
     u2.resize(V, 0.0);
     v2.resize(V, 0.0);
+
+    if (rectilinear)
+    {
+        // Seed by physical position so the pattern is independent of the resolution
+        const double half = settings.seed_half_width > 0.0
+                                ? settings.seed_half_width
+                                : 6.0 * domain_L / static_cast<double>(settings.L);
+        const double mid = 0.5 * domain_L;
+        for (size_t z = 1; z <= size_z; z++)
+            for (size_t y = 1; y <= size_y; y++)
+                for (size_t x = 1; x <= size_x; x++)
+                {
+                    if (std::abs(cen[0][x] - mid) < half && std::abs(cen[1][y] - mid) < half &&
+                        std::abs(cen[2][z] - mid) < half)
+                    {
+                        const int i = l2i(static_cast<int>(x), static_cast<int>(y),
+                                          static_cast<int>(z));
+                        u[i] = 0.25;
+                        v[i] = 0.33;
+                    }
+                }
+        return;
+    }
 
     const int d = 6;
     const auto settingsL = static_cast<int>(settings.L);
@@ -117,6 +218,16 @@ double GrayScott::calcV(double tu, double tv) const
 
 double GrayScott::laplacian(int x, int y, int z, const std::vector<double> &s) const
 {
+    if (rectilinear)
+    {
+        // Finite-volume Laplacian with non-uniform spacing, scaled by 1/6 so that a
+        // uniform unit-spacing grid reproduces the original stencil exactly.
+        const double c = s[l2i(x, y, z)];
+        double r = lp[0][x] * (s[l2i(x + 1, y, z)] - c) + lm[0][x] * (s[l2i(x - 1, y, z)] - c);
+        r += lp[1][y] * (s[l2i(x, y + 1, z)] - c) + lm[1][y] * (s[l2i(x, y - 1, z)] - c);
+        r += lp[2][z] * (s[l2i(x, y, z + 1)] - c) + lm[2][z] * (s[l2i(x, y, z - 1)] - c);
+        return r / 6.0;
+    }
     double ts = 0.0;
     ts += s[l2i(x - 1, y, z)];
     ts += s[l2i(x + 1, y, z)];
