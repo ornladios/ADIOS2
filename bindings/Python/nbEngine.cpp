@@ -78,6 +78,11 @@ void Engine::Put(Variable variable, const nb::ndarray<nb::numpy> &array, const M
     helper::CheckForNullptr(m_Engine, "in call to Engine::Put numpy array");
     helper::CheckForNullptr(variable.m_VariableBase,
                             "for variable, in call to Engine::Put numpy array");
+    if (!IsCContiguous(array))
+    {
+        throw std::invalid_argument("ERROR: numpy array for variable " + variable.Name() +
+                                    " is not C-contiguous, in call to Put\n");
+    }
 
     const adios2::DataType type = helper::GetDataTypeFromString(variable.Type());
 
@@ -215,6 +220,11 @@ void Engine::Get(Variable variable, nb::ndarray<nb::numpy> &array, const Mode la
     helper::CheckForNullptr(m_Engine, "for engine, in call to Engine::Get a numpy array");
     helper::CheckForNullptr(variable.m_VariableBase,
                             "for variable, in call to Engine::Get a numpy array");
+    if (!IsCContiguous(array))
+    {
+        throw std::invalid_argument("ERROR: numpy array for variable " + variable.Name() +
+                                    " is not C-contiguous, in call to Get\n");
+    }
 
     const adios2::DataType type = helper::GetDataTypeFromString(variable.Type());
 

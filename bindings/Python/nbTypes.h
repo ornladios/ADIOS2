@@ -9,6 +9,8 @@
 
 #include <adios2.h>
 
+#include <nanobind/ndarray.h>
+
 namespace adios2
 {
 namespace py11
@@ -37,6 +39,26 @@ struct MPI4PY_Comm
 #define ADIOS2_FOREACH_NUMPY_TYPE_1ARG(MACRO) ADIOS2_FOREACH_PRIMITIVE_STDTYPE_1ARG(MACRO)
 
 #define ADIOS2_FOREACH_NUMPY_ATTRIBUTE_TYPE_1ARG(MACRO) ADIOS2_FOREACH_PRIMITIVE_STDTYPE_1ARG(MACRO)
+
+// True if the array is packed in C order (extent-1 dimensions may have any stride)
+inline bool IsCContiguous(const nanobind::ndarray<nanobind::numpy> &array)
+{
+    if (array.size() == 0)
+    {
+        return true;
+    }
+    int64_t expected = 1;
+    for (size_t i = array.ndim(); i-- > 0;)
+    {
+        const int64_t extent = static_cast<int64_t>(array.shape(i));
+        if (extent != 1 && array.stride(i) != expected)
+        {
+            return false;
+        }
+        expected *= extent;
+    }
+    return true;
+}
 
 /**
  * The list to walk when choosing a C++ type from a numpy dtype, as opposed to
