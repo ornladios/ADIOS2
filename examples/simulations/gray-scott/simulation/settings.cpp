@@ -59,7 +59,8 @@ void from_json(const nlohmann::json &j, Settings &s)
     j.at("adios_span").get_to(s.adios_span);
     j.at("adios_memory_selection").get_to(s.adios_memory_selection);
     j.at("mesh_type").get_to(s.mesh_type);
-    // optional, backward compatible with older settings files
+    // Optional keys: older settings files that lack them keep the uniform-grid behavior.
+    // Values are validated here so a bad setting fails at startup, not mid-run.
     s.grid_type = j.value("grid_type", std::string("uniform"));
     s.domain_size = j.value("domain_size", 0.0);
     s.stretch = j.value("stretch", 0.0);
