@@ -84,8 +84,11 @@ void GrayScott::data_noghost(const std::vector<double> &data, double *data_no_gh
 
 double GrayScott::face_pos(long j) const
 {
-    // x(s) = D * (s + a*sin(2 pi s)/(2 pi)), s = j/L. dx/ds = D*(1 + a*cos(2 pi s)),
-    // so the spacing is smallest at the domain center and periodic in j.
+    // Smooth, periodic coordinate map x(s) = D * (s + a*sin(2 pi s)/(2 pi)) with s = j/L,
+    // D = domain size and a = stretch in [0,1). The cell width is proportional to
+    // dx/ds = D*(1 + a*cos(2 pi s)): smallest at the domain center (s=0.5), largest at the
+    // edges, and periodic in j so the grid wraps consistently across periodic boundaries.
+    // a = 0 gives uniform spacing D/L.
     const double pi = 3.14159265358979323846;
     const double s = static_cast<double>(j) / static_cast<double>(settings.L);
     return domain_L * (s + stretch_a * std::sin(2.0 * pi * s) / (2.0 * pi));
@@ -93,7 +96,7 @@ double GrayScott::face_pos(long j) const
 
 std::vector<double> GrayScott::face_coords(int axis) const
 {
-    (void)axis; // same mapping on all axes
+    (void)axis; // same mapping on all axes (see header)
     std::vector<double> f(settings.L + 1);
     for (size_t j = 0; j <= settings.L; j++)
         f[j] = face_pos(static_cast<long>(j));
@@ -102,7 +105,8 @@ std::vector<double> GrayScott::face_coords(int axis) const
 
 std::vector<double> GrayScott::center_coords(int axis) const
 {
-    (void)axis;
+    (void)axis; // same mapping on all axes (see header)
+    // center of cell j = midpoint of its two faces
     std::vector<double> c(settings.L);
     for (size_t j = 0; j < settings.L; j++)
         c[j] = 0.5 * (face_pos(static_cast<long>(j)) + face_pos(static_cast<long>(j) + 1));
@@ -112,6 +116,7 @@ std::vector<double> GrayScott::center_coords(int axis) const
 void GrayScott::init_grid()
 {
     rectilinear = (settings.grid_type == "rectilinear");
+    // domain_size=0 means "use L", i.e. unit mean spacing as in the original code
     domain_L = settings.domain_size > 0.0 ? settings.domain_size : static_cast<double>(settings.L);
     stretch_a = rectilinear ? settings.stretch : 0.0;
 
@@ -124,6 +129,9 @@ void GrayScott::init_grid()
         wid[a].assign(n, 0.0);
         lm[a].assign(n, 0.0);
         lp[a].assign(n, 0.0);
+        // Local index i maps to global cell g = offset + i - 1, so i = 0 and i = size + 1 are
+        // the ghost cells owned by the neighbors (wrapping periodically through face_pos).
+        // Geometry is computed locally, so no communication is needed for it.
         for (size_t i = 0; i < n; i++)
         {
             const long g = static_cast<long>(off[a]) + static_cast<long>(i) - 1;
@@ -131,6 +139,8 @@ void GrayScott::init_grid()
             cen[a][i] = 0.5 * (f0 + f1);
             wid[a][i] = f1 - f0;
         }
+        // Flux through a face is (u_neighbor - u)/distance_between_centers; dividing by the
+        // cell width w_i converts the flux difference into a rate of change of cell i.
         for (size_t i = 1; i + 1 < n; i++)
         {
             lm[a][i] = 1.0 / (wid[a][i] * (cen[a][i] - cen[a][i - 1]));
@@ -167,7 +177,9 @@ void GrayScott::init_field()
 
     if (rectilinear)
     {
-        // Seed by physical position so the pattern is independent of the resolution
+        // Seed by physical position so the pattern is independent of the resolution.
+        // (The uniform path below seeds by cell index as before. For odd L the two differ by
+        // one cell: the index-based seed is off-center, this one is symmetric.)
         const double half = settings.seed_half_width > 0.0
                                 ? settings.seed_half_width
                                 : 6.0 * domain_L / static_cast<double>(settings.L);
@@ -179,8 +191,8 @@ void GrayScott::init_field()
                     if (std::abs(cen[0][x] - mid) < half && std::abs(cen[1][y] - mid) < half &&
                         std::abs(cen[2][z] - mid) < half)
                     {
-                        const int i = l2i(static_cast<int>(x), static_cast<int>(y),
-                                          static_cast<int>(z));
+                        const int i =
+                            l2i(static_cast<int>(x), static_cast<int>(y), static_cast<int>(z));
                         u[i] = 0.25;
                         v[i] = 0.33;
                     }
@@ -218,6 +230,7 @@ double GrayScott::calcV(double tu, double tv) const
 
 double GrayScott::laplacian(int x, int y, int z, const std::vector<double> &s) const
 {
+    // Uniform grid: the original stencil below is used unchanged (bit-for-bit as before).
     if (rectilinear)
     {
         // Finite-volume Laplacian with non-uniform spacing, scaled by 1/6 so that a

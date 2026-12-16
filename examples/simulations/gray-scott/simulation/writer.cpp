@@ -56,6 +56,8 @@ Writer::Writer(const Settings &settings, const GrayScott &sim, adios2::IO io)
     io.DefineAttribute<double>("noise", settings.noise);
     // define VTK visualization schema as an attribute
     rectilinear = sim.is_rectilinear();
+    // The vtk.xml ImageData schema can only describe a uniform grid, so it is skipped for
+    // rectilinear output (use the Fides attributes below or plot/gs2vtr.py instead).
     if (!settings.mesh_type.empty() && !rectilinear)
     {
         define_bpvtk_attribute(settings, io);
@@ -74,6 +76,8 @@ Writer::Writer(const Settings &settings, const GrayScott &sim, adios2::IO io)
         io.DefineAttribute<std::string>("Fides_Y_Variable", "coords_y");
         io.DefineAttribute<std::string>("Fides_Z_Variable", "coords_z");
         io.DefineAttribute<std::string>("Fides_Dimension_Variable", "U");
+        // One global array per axis. All axes share the same mapping, so they hold the
+        // same values; they are separate variables because Fides names one per axis.
         const size_t n = settings.L;
         var_cx = io.DefineVariable<double>("coords_x", {n}, {0}, {n});
         var_cy = io.DefineVariable<double>("coords_y", {n}, {0}, {n});
@@ -122,8 +126,16 @@ void Writer::open(const std::string &fname, bool append)
 
 void Writer::write(int step, const GrayScott &sim)
 {
-    // exactly one rank (the one at process-grid origin) writes the shared coordinates
+    // The coordinates are identical on every rank, so exactly one rank (the one at the
+    // process-grid origin) writes them, once per step so each step is self-describing.
     const bool put_coords = rectilinear && sim.px == 0 && sim.py == 0 && sim.pz == 0;
+    auto put_grid_coordinates = [&]() {
+        if (!put_coords)
+            return;
+        writer.Put<double>(var_cx, coords.data());
+        writer.Put<double>(var_cy, coords.data());
+        writer.Put<double>(var_cz, coords.data());
+    };
     if (!sim.size_x || !sim.size_y || !sim.size_z)
     {
         writer.BeginStep();
@@ -137,12 +149,7 @@ void Writer::write(int step, const GrayScott &sim)
         const std::vector<double> &v = sim.v_ghost();
 
         writer.BeginStep();
-        if (put_coords)
-        {
-            writer.Put<double>(var_cx, coords.data());
-            writer.Put<double>(var_cy, coords.data());
-            writer.Put<double>(var_cz, coords.data());
-        }
+        put_grid_coordinates();
         writer.Put<int>(var_step, &step);
         writer.Put<double>(var_u, u.data());
         writer.Put<double>(var_v, v.data());
@@ -151,12 +158,7 @@ void Writer::write(int step, const GrayScott &sim)
     else if (settings.adios_span)
     {
         writer.BeginStep();
-        if (put_coords)
-        {
-            writer.Put<double>(var_cx, coords.data());
-            writer.Put<double>(var_cy, coords.data());
-            writer.Put<double>(var_cz, coords.data());
-        }
+        put_grid_coordinates();
 
         writer.Put<int>(var_step, &step);
 
@@ -176,12 +178,7 @@ void Writer::write(int step, const GrayScott &sim)
         std::vector<double> v = sim.v_noghost();
 
         writer.BeginStep();
-        if (put_coords)
-        {
-            writer.Put<double>(var_cx, coords.data());
-            writer.Put<double>(var_cy, coords.data());
-            writer.Put<double>(var_cz, coords.data());
-        }
+        put_grid_coordinates();
         writer.Put<int>(var_step, &step);
         writer.Put<double>(var_u, u.data());
         writer.Put<double>(var_v, v.data());

@@ -62,6 +62,7 @@ void print_grid_settings(const Settings &s, const GrayScott &sim)
     std::cout << "grid type:        " << s.grid_type << std::endl;
     if (sim.is_rectilinear())
     {
+        // Smallest cells are at the domain center, largest at the edges (see face_pos)
         const auto f = sim.face_coords(0);
         std::cout << "domain size:      " << sim.domain_length() << std::endl;
         std::cout << "stretch:          " << s.stretch << std::endl;
@@ -116,6 +117,8 @@ int main(int argc, char **argv)
         Writer writer_main(settings, sim, io_main);
         writer_main.open(settings.output, (restart_step > 0));
 
+        // Collective call, so every rank evaluates it; only rank 0 prints the warning below.
+        // The check is advisory: the run continues even if dt is too large.
         const double dt_max = sim.max_stable_dt();
         if (rank == 0)
         {
