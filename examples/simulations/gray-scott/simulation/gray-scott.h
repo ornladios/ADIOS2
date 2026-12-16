@@ -33,6 +33,16 @@ public:
     void iterate();
     void restart(std::vector<double> &u, std::vector<double> &v);
 
+    // Rectilinear grid support. Coordinates are cell-face positions (L+1 per axis,
+    // identical on every rank), cell data lives at cell centers.
+    bool is_rectilinear() const { return rectilinear; }
+    double domain_length() const { return domain_L; }
+    std::vector<double> face_coords(int axis) const;
+    // Cell-center positions (L per axis), used as point coordinates for Fides/ParaView
+    std::vector<double> center_coords(int axis) const;
+    // Largest dt for which explicit Euler diffusion is stable on this grid
+    double max_stable_dt() const;
+
     const std::vector<double> &u_ghost() const;
     const std::vector<double> &v_ghost() const;
 
@@ -46,6 +56,17 @@ protected:
     Settings settings;
 
     std::vector<double> u, v, u2, v2;
+
+    // Grid geometry. For each axis: local cell centers and widths including the
+    // ghost layer (index 0..size+1), plus precomputed Laplacian coefficients
+    // lm = 1/(w_i*(c_i-c_{i-1})), lp = 1/(w_i*(c_{i+1}-c_i)) for i in 1..size.
+    bool rectilinear = false;
+    double domain_L = 0.0;
+    double stretch_a = 0.0;
+    std::vector<double> cen[3], wid[3], lm[3], lp[3];
+    // Global position of cell-face j along an axis (valid for any integer j, periodic)
+    double face_pos(long j) const;
+    void init_grid();
 
     int rank, procs;
     int west, east, up, down, north, south;

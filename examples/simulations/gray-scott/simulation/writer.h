@@ -29,6 +29,10 @@ protected:
     adios2::Variable<double> var_u;
     adios2::Variable<double> var_v;
     adios2::Variable<int> var_step;
+    // rectilinear only: global cell-center coordinates (L values per axis)
+    adios2::Variable<double> var_cx, var_cy, var_cz;
+    std::vector<double> coords;
+    bool rectilinear = false;
 };
 
 #endif
