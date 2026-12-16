@@ -201,6 +201,12 @@ Attribute IO::DefineAttribute(const std::string &name, const nb::ndarray<nb::num
     helper::CheckForNullptr(m_IO, "for attribute " + name + ", in call to IO::DefineAttribute");
     core::AttributeBase *attribute = nullptr;
 
+    if (!IsCContiguous(array))
+    {
+        throw std::invalid_argument("ERROR: numpy array for attribute " + name +
+                                    " is not C-contiguous, in call to DefineAttribute\n");
+    }
+
     if (false)
     {
     }
