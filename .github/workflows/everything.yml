@@ -390,6 +390,11 @@ jobs:
           - os: win2025
             image: windows-2025
             compiler: vs2026
+            shared: shared
+            parallel: impi
+          - os: win2025
+            image: windows-2025
+            compiler: vs2026
             parallel: serial
           - os: win2025
             image: windows-2025
