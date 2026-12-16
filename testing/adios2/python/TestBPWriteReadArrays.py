@@ -55,9 +55,20 @@ with Stream("arrays_np.bp", "w", comm=comm) as s:
         if ADIOS2_HAS_CUPY:
             gpuArray = cp.asarray(data.u16)
             s.write("varCupy", gpuArray, shape, start, count)
+            try:
+                s.write("varCupy", cp.asarray(np.repeat(data.u16, 2))[::2], shape, start, count)
+                raise RuntimeError("non-contiguous cupy write did not throw")
+            except ValueError:
+                pass
         if ADIOS2_HAS_TORCH:
             tensor = torch.tensor(data.u16, device=torch_device)
             s.write("varTensor", tensor, shape, start, count)
+            try:
+                strided = torch.tensor(np.repeat(data.u16, 2), device=torch_device)[::2]
+                s.write("varTensor", strided, shape, start, count)
+                raise RuntimeError("non-contiguous torch write did not throw")
+            except ValueError:
+                pass
 
 comm.Barrier()
 
@@ -84,6 +95,12 @@ with Stream("arrays_np.bp", "r", comm=comm) as fr:
             indataU16 = cp.asnumpy(cupyU16)
             if not (indataU16 == data.u16).all():
                 raise ValueError("u16 cupy array read failed")
+            try:
+                strided = cp.zeros(2 * nx, dtype=data.u16.dtype)[::2]
+                fr_step.read_in_buffer("varCupy", strided, start, count)
+                raise RuntimeError("non-contiguous cupy read did not throw")
+            except ValueError:
+                pass
 
         if ADIOS2_HAS_TORCH:
             torchU16 = torch.zeros(count, dtype=torch.uint16, device=torch_device)
@@ -91,6 +108,12 @@ with Stream("arrays_np.bp", "r", comm=comm) as fr:
             indataU16 = torchU16.cpu().numpy()
             if not (indataU16 == data.u16).all():
                 raise ValueError("u16 torch tensor read failed")
+            try:
+                strided = torch.zeros(2 * nx, dtype=torch.uint16, device=torch_device)[::2]
+                fr_step.read_in_buffer("varTensor", strided, start, count)
+                raise RuntimeError("non-contiguous torch read did not throw")
+            except ValueError:
+                pass
 
 # A multidimensional GPU buffer needs an explicit array layout: without one
 # Put and Get throw, RowMajor keeps the declared shape, ColumnMajor reverses it.

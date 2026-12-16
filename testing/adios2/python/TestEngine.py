@@ -61,6 +61,38 @@ class TestEngine(unittest.TestCase):
                 self.assertEqual(info[0]["Count"], "4")
                 self.assertEqual(info[0]["WriterID"], "0")
 
+    def test_non_contiguous(self):
+        a = np.arange(20, dtype=np.float64).reshape(4, 5)
+        adios = Adios()
+        with adios.declare_io("BPWriter") as io:
+            var = io.define_variable("a", a, [4, 3], [0, 0], [4, 3])
+            rows = io.define_variable("rows", a, [2, 5], [0, 0], [2, 5])
+            with io.open("pythontestnoncontig.bp", bindings.Mode.Write) as engine:
+                with self.assertRaises(ValueError):
+                    engine.put(var, a[:, ::2])
+                with self.assertRaises(ValueError):
+                    engine.put(var, np.asfortranarray(a[:, :3]))
+                with self.assertRaises(ValueError):
+                    io.define_attribute("attr", a[:, ::2])
+                engine.put(var, np.ascontiguousarray(a[:, ::2]))
+                engine.put(rows, a[1:3], bindings.Mode.Sync)
+
+        with adios.declare_io("BPReader") as reader:
+            with reader.open("pythontestnoncontig.bp", bindings.Mode.Read) as engine:
+                engine.begin_step()
+                var = reader.inquire_variable("a")
+                rows = reader.inquire_variable("rows")
+                out = np.zeros((4, 6), dtype=np.float64)
+                with self.assertRaises(ValueError):
+                    engine.get(var, out[:, ::2])
+                got = np.empty((4, 3), dtype=np.float64)
+                engine.get(var, got)
+                got_rows = np.empty((2, 5), dtype=np.float64)
+                engine.get(rows, got_rows)
+                engine.end_step()
+                self.assertTrue(np.array_equal(got, a[:, ::2]))
+                self.assertTrue(np.array_equal(got_rows, a[1:3]))
+
     def test_steps(self):
         adios = Adios()
         with adios.declare_io("BPWriter") as io:
