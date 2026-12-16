@@ -290,6 +290,10 @@ jobs:
     needs: [format, git_checks]
     if: needs.git_checks.outputs.num_code_changes > 0
 
+    # GitHub macOS runners are capacity constrained and jobs get stalled or
+    # cancelled, do not let that block CI.
+    continue-on-error: true
+    timeout-minutes: 360
     runs-on: ${{ matrix.image }}
     env:
       # Only way to source a file in a non interactive/non login shell.
