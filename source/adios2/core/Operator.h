@@ -108,10 +108,12 @@ protected:
      * @param dimensions
      * @param type
      * @param targetDims
+     * @param minDimSize axes shorter than this are merged into a neighbor
      * @return refined dimensions
      */
     Dims ConvertDims(const Dims &dimensions, const DataType type, const size_t targetDims = 0,
-                     const bool enforceDims = false, const size_t defaultDimSize = 1) const;
+                     const bool enforceDims = false, const size_t defaultDimSize = 1,
+                     const size_t minDimSize = 2) const;
 
     template <typename T>
     void MakeCommonHeader(char *bufferOut, T &bufferOutOffset, const uint8_t bufferVersion)
