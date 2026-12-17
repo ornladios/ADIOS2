@@ -84,7 +84,7 @@ size_t RefactorMDR::GetEstimatedSize(const size_t ElemCount, const size_t ElemSi
     {
         dimsV[i] = dims[i];
     }
-    Dims convertedDims = ConvertDims(dimsV, datatype, 5);
+    Dims convertedDims = ConvertDims(dimsV, datatype, 5, false, 1, 3);
     mgard_x::DIM mgardDim = convertedDims.size();
     std::vector<mgard_x::SIZE> mgardCount;
     for (const auto &c : convertedDims)
@@ -130,7 +130,7 @@ size_t RefactorMDR::Operate(const char *dataIn, const Dims &blockStart, const Di
 
     MakeCommonHeader(bufferOut, bufferOutOffset, bufferVersion);
 
-    Dims convertedDims = ConvertDims(blockCount, type, 5);
+    Dims convertedDims = ConvertDims(blockCount, type, 5, false, 1, 3);
 
     const size_t ndims = convertedDims.size();
     if (ndims > 5)
