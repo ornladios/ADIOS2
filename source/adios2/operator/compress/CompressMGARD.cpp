@@ -31,7 +31,7 @@ size_t CompressMGARD::Operate(const char *dataIn, const Dims &blockStart, const 
 
     MakeCommonHeader(bufferOut, bufferOutOffset, bufferVersion);
 
-    Dims convertedDims = ConvertDims(blockCount, type, 3);
+    Dims convertedDims = ConvertDims(blockCount, type, 5);
 
     const size_t ndims = convertedDims.size();
     if (ndims > 5)
