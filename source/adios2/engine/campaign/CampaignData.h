@@ -30,9 +30,8 @@ namespace core
 namespace engine
 {
 
-// Validate HTTPS access before opening a campaign replica with embedded metadata.
-Params PrepareGlobusTransport(const helper::Comm &comm, const std::string &collection,
-                              std::string &path, bool bp5);
+// Configure a replica without accessing it. Authentication is deferred to data reads.
+Params PrepareGlobusTransport(const std::string &collection, std::string &path);
 
 struct CampaignHost
 {

@@ -418,7 +418,10 @@ size_t FileHTTPS::GetSize()
         Fail("HTTPS object is closed");
     if (m_IsCached && !m_RecheckMetadata)
         return m_BaseSize > 0 ? m_BaseSize : m_CacheSize;
-    Request(nullptr, 0, 0);
+    // Object size is shared by all ranges on this open transport. Close()
+    // invalidates it, so reopening still checks for a changed remote object.
+    if (!m_Size)
+        Request(nullptr, 0, 0);
     if (m_BaseOffset > *m_Size || (m_BaseSize > 0 && m_BaseSize > *m_Size - m_BaseOffset))
         Fail("logical byte range is outside the HTTPS object");
     const auto size = m_BaseSize > 0 ? m_BaseSize : *m_Size;

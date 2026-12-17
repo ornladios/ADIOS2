@@ -606,12 +606,11 @@ std::string CampaignReader::SaveRemoteMD(size_t dsIdx, size_t repIdx, adios2::co
         }
         else if (m_CampaignData.hosts[rep.hostIdx].defaultProtocol == "globus")
         {
-            if (timeseries || !taropt.empty())
+            if (timeseries)
                 throw std::invalid_argument(
-                    "Globus campaign access requires individual files or BP5 directories");
+                    "Globus campaign access does not support an aggregate time-series path");
             const auto &collection = m_CampaignData.hosts[rep.hostIdx].hostname;
-            const auto params = PrepareGlobusTransport(m_Comm, collection, remotePath,
-                                                       ds.format == FileFormat::ADIOS);
+            const auto params = PrepareGlobusTransport(collection, remotePath);
             if (cvii)
             {
                 cvii->params = params;
