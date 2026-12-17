@@ -655,6 +655,7 @@ extern CP_DP_Interface LoadDummyDP()
     dummyDPInterface.initWriter = DummyInitWriter;
     dummyDPInterface.initWriterPerReader = DummyInitWriterPerReader;
     dummyDPInterface.provideWriterDataToReader = DummyProvideWriterDataToReader;
+    dummyDPInterface.connectWriterPerReader = NULL;
     dummyDPInterface.readRemoteMemory = (CP_DP_ReadRemoteMemoryFunc)DummyReadRemoteMemory;
     dummyDPInterface.waitForCompletion = DummyWaitForCompletion;
     dummyDPInterface.provideTimestep = (CP_DP_ProvideTimestepFunc)DummyProvideTimestep;
