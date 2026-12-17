@@ -178,12 +178,17 @@ size_t CompressMGARD::Operate(const char *dataIn, const Dims &blockStart, const 
 
     PutParameter(bufferOut, bufferOutOffset, true);
     void *compressedData = bufferOut + bufferOutOffset;
-    mgard_x::compress(mgardDim, mgardType, mgardCount, tolerance, s, errorBoundType, dataIn,
-                      compressedData, sizeOut, config, true);
+    auto status = mgard_x::compress(mgardDim, mgardType, mgardCount, tolerance, s, errorBoundType,
+                                    dataIn, compressedData, sizeOut, config, true);
     // Release MGARD-X's persistent compressor cache so the GPU device buffers it
     // retains (compression workspace + staging buffers, sized to the largest block)
     // are returned rather than held for the lifetime of the process.
     mgard_x::release_cache(config);
+    if (status != mgard_x::compress_status_type::Success)
+    {
+        helper::Throw<std::runtime_error>("Operator", "CompressMGARD", "Operate",
+                                          "MGARD compression failed");
+    }
     bufferOutOffset += sizeOut;
     return bufferOutOffset;
 }
