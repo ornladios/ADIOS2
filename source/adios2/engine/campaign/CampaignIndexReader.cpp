@@ -677,9 +677,7 @@ void CampaignIndexReader::ReadBytes(const Entry &entry, size_t start, size_t cou
         check(length);
         if (host.defaultProtocol == "globus")
         {
-            if (tar != archive.tarnames.end())
-                throw std::invalid_argument("Globus campaign access requires individual files");
-            auto params = PrepareGlobusTransport(m_Comm, host.hostname, path, false);
+            auto params = PrepareGlobusTransport(host.hostname, path);
             ReadOrSchedule([path, params, data, count, offset, start]() {
                 helper::Comm comm;
                 auto file = transport::OpenFile(comm, path, Mode::Read, params, false);
@@ -912,11 +910,7 @@ CampaignIndexReader::DatasetEngine &CampaignIndexReader::OpenDataset(const Entry
             io.SetParameter("UUID", ds.uuid);
             if (host.defaultProtocol == "globus")
             {
-                if (!tar.empty())
-                    throw std::invalid_argument(
-                        "Globus campaign access requires individual files or BP5 directories");
-                io.AddTransport("File", PrepareGlobusTransport(m_Comm, host.hostname, path,
-                                                               ds.format == FileFormat::ADIOS));
+                io.AddTransport("File", PrepareGlobusTransport(host.hostname, path));
                 if (ds.format == FileFormat::HDF5)
                     io.SetParameter("RemoteObjectPath", path);
                 else

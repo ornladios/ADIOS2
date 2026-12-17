@@ -14,7 +14,6 @@
 #include <unistd.h>
 #endif
 #include "adios2/helper/adiosType.h"
-#include "adios2/toolkit/transport/OpenFile.h"
 
 #include "adios2/helper/adiosString.h"
 #include <filesystem>
@@ -91,8 +90,7 @@ std::string EncodeCollectionPath(const std::string &name)
 
 }
 
-Params PrepareGlobusTransport(const helper::Comm &comm, const std::string &collection,
-                              std::string &path, bool bp5)
+Params PrepareGlobusTransport(const std::string &collection, std::string &path)
 {
     static const std::regex uuid("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     if (!std::regex_match(collection, uuid))
@@ -136,13 +134,6 @@ Params PrepareGlobusTransport(const helper::Comm &comm, const std::string &colle
                 "Globus credential directory must be private and owner-only");
 #endif
         params["credential_file"] = record;
-    }
-    const auto probePath = bp5 ? path + "/md.idx" : path;
-    auto probe = transport::OpenFile(comm, probePath, Mode::Read, params, false);
-    if (probe->GetSize() != 0)
-    {
-        char byte;
-        probe->Read(&byte, 1, 0);
     }
     return params;
 }
