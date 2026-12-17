@@ -832,20 +832,25 @@ class TestCampaignIndexRead(unittest.TestCase):
             engine.close()
 
     def test_deferred_selections(self):
-        self.fixture(image=True, embedded=True)
-        adios, io, engine = self.open()
-        var = io.inquire_variable(self.name)
-        a, b = np.zeros(4, np.uint8), np.zeros(5, np.uint8)
-        var.set_selection([[2], [4]])
-        engine.get(var, a, adios2.Mode.Deferred)
-        var.set_selection([[10], [5]])
-        engine.get(var, b, adios2.Mode.Deferred)
-        self.assertFalse(a.any())
-        engine.perform_gets()
-        self.assertEqual(a.tobytes(), self.payload[2:6])
-        self.assertEqual(b.tobytes(), self.payload[10:15])
-        engine.perform_gets()
-        engine.close()
+        for embedded, tar in ((True, False), (False, False), (False, True)):
+            self.index.unlink(missing_ok=True)
+            self.archive.unlink(missing_ok=True)
+            self.fixture(image=True, embedded=embedded, tar=tar)
+            for threads in ("1", "4", "0"):
+                with self.subTest(embedded=embedded, tar=tar, threads=threads):
+                    adios, io, engine = self.open(parameters={"Threads": threads})
+                    var = io.inquire_variable(self.name)
+                    a, b = np.zeros(4, np.uint8), np.zeros(5, np.uint8)
+                    var.set_selection([[2], [4]])
+                    engine.get(var, a, adios2.Mode.Deferred)
+                    var.set_selection([[10], [5]])
+                    engine.get(var, b, adios2.Mode.Deferred)
+                    self.assertFalse(a.any())
+                    engine.perform_gets()
+                    self.assertEqual(a.tobytes(), self.payload[2:6])
+                    self.assertEqual(b.tobytes(), self.payload[10:15])
+                    engine.perform_gets()
+                    engine.close()
 
     def test_close_releases_embedded_archive(self):
         self.fixture(image=True, embedded=True)

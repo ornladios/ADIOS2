@@ -11,6 +11,7 @@
 
 #include <adios2-perfstubs-interface.h>
 
+#include <cstring>
 #include <fstream>
 #include <iostream>
 
@@ -126,11 +127,13 @@ void CampaignReader::GetSyncTCC(Variable<T> &variable, T *data)
         auto it = m_CampaignVarInternalInfo.find(variable.m_Name);
         if (it != m_CampaignVarInternalInfo.end())
         {
-            // FIXME: Selection support for TEXT/IMAGE variables
+            // TEXT/IMAGE variables expose one-dimensional byte selections.
             if (it->second.local && !it->second.path.empty())
             {
                 // local file
                 std::ifstream is(it->second.path, std::ios::binary);
+                if (!is)
+                    throw std::ios_base::failure("CampaignReader: cannot open local file");
                 size_t length = it->second.tarsize;
                 if (length == 0)
                 {
@@ -149,17 +152,34 @@ void CampaignReader::GetSyncTCC(Variable<T> &variable, T *data)
                 }
                 lf_CheckStartCount(variable.m_Name, length, variable.m_Start[0],
                                    variable.m_Count[0]);
-                is.seekg(variable.m_Start[0], std::ios::cur);
-                is.read((char *)data, variable.m_Count[0]);
-                is.close();
+                const auto start = variable.m_Start[0];
+                const auto count = variable.m_Count[0];
+                const auto path = it->second.path;
+                const auto offset = it->second.taroffset;
+                ReadOrSchedule([path, offset, start, count, data]() {
+                    std::ifstream input(path, std::ios::binary);
+                    input.seekg(offset + start);
+                    input.read(reinterpret_cast<char *>(data), count);
+                    if (!input)
+                        throw std::ios_base::failure("CampaignReader: incomplete local read");
+                });
             }
             else if (m_CampaignData.datasets[it->second.dsIdx]
                          .replicas[it->second.repIdx]
                          .files.size())
             {
-                // has embedded file
+                // Database reads stay on the calling thread. Decompression
+                // needs the whole object, but the destination may be a slice.
+                auto &rep = m_CampaignData.datasets[it->second.dsIdx].replicas[it->second.repIdx];
+                const auto length = m_CampaignData.files.at(rep.files.at(0)).lengthOriginal;
+                lf_CheckStartCount(variable.m_Name, length, variable.m_Start[0],
+                                   variable.m_Count[0]);
+                std::vector<char> bytes(length);
                 GetVariableFromDB(it->first, it->second.dsIdx, it->second.repIdx, variable.m_Type,
-                                  (void *)data);
+                                  bytes.data());
+                if (variable.m_Count[0])
+                    std::memcpy(static_cast<void *>(data), bytes.data() + variable.m_Start[0],
+                                variable.m_Count[0]);
             }
             else
             {
@@ -206,6 +226,13 @@ void CampaignReader::GetDeferredTCC(Variable<T> &variable, T *data)
     {
         CopyPropertiesToActualVariable(variable, p.first);
         p.second->Get(*p.first, data, adios2::Mode::Deferred);
+        m_NeedPerformGets = true;
+    }
+    else
+    {
+        m_PendingGets.emplace_back(
+            [this, variable, data]() mutable { GetSyncTCC(variable, data); });
+        m_NeedPerformGets = true;
     }
 }
 

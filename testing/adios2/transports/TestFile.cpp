@@ -12,6 +12,57 @@
 
 #include <gtest/gtest.h>
 
+#ifdef ADIOS2_HAVE_CURL
+#include "adios2/helper/adiosCommDummy.h"
+#include "adios2/toolkit/transport/file/FileHTTPS.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+
+TEST(HTTPS, ReuseMetadataWithoutNetwork)
+{
+    const auto directory =
+        std::filesystem::temp_directory_path() /
+        ("adios2-https-cache-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup
+    {
+        std::filesystem::path path;
+        ~Cleanup()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    } cleanup{directory};
+    std::filesystem::create_directories(directory);
+    auto comm = adios2::helper::CommDummy();
+    adios2::transport::FileHTTPS file(comm);
+    file.SetParameters({{"cache", directory.string()}, {"recheck_metadata", "false"}});
+    // A parameter subset must preserve the cache settings.
+    file.SetParameters({{"verbose", "0"}});
+    file.SetParameters({});
+    for (const auto name : {"md.idx", "md.0", "mmd.0"})
+    {
+        {
+            std::ofstream output(directory / name, std::ios::binary);
+            output << "0123456789";
+        }
+        // Port 1 must never be contacted for these existing cache entries.
+        file.Open(std::string("https://127.0.0.1:1/dataset/") + name, adios2::Mode::Read);
+        EXPECT_EQ(file.GetSize(), 10);
+        char bytes[3];
+        file.Read(bytes, 3, 2);
+        EXPECT_EQ(std::string(bytes, 3), "234");
+        file.Seek(6);
+        file.Read(bytes, 3, adios2::MaxSizeT);
+        EXPECT_EQ(std::string(bytes, 3), "678");
+        EXPECT_EQ(file.CurrentPos(), 9);
+        file.Close();
+    }
+}
+#endif
+
 class BufferTest
 : public ::testing::TestWithParam<std::tuple<std::string, std::string, std::string, std::string>>
 {

@@ -384,6 +384,8 @@ void CampaignIndexReader::Init()
         const auto key = helper::LowerCase(parameter.first);
         if (key == "metadatathreads")
             threads = PositiveParameter(parameter.first, parameter.second);
+        else if (key == "threads")
+            m_ReadThreads = CampaignReadThreads(parameter.second);
         else if (key == "metadatabatchsize")
             batchSize = PositiveParameter(parameter.first, parameter.second);
     }
@@ -422,12 +424,22 @@ void CampaignIndexReader::EndStep()
 }
 void CampaignIndexReader::PerformGets()
 {
-    // Remove a request only after it succeeds, so a failed read remains visible.
-    while (!m_PendingGets.empty())
+    CampaignReads reads;
+    m_PreparingReads = &reads;
+    try
     {
-        m_PendingGets.front()();
-        m_PendingGets.pop_front();
+        for (auto &get : m_PendingGets)
+            get();
     }
+    catch (...)
+    {
+        m_PreparingReads = nullptr;
+        throw;
+    }
+    m_PreparingReads = nullptr;
+    // Retain the batch on failure. Every worker completes before rethrowing.
+    reads.Run(m_ReadThreads);
+    m_PendingGets.clear();
 }
 void CampaignIndexReader::DoClose(int)
 {
@@ -653,14 +665,29 @@ void CampaignIndexReader::ReadBytes(const Entry &entry, size_t start, size_t cou
                 length = static_cast<size_t>(input.tellg());
             }
             check(length);
-            input.seekg(offset + start);
-            input.read(data, count);
-            if (!input)
-                throw std::runtime_error("CampaignIndex: incomplete read of " + path);
+            ReadOrSchedule([path, offset, start, count, data]() {
+                std::ifstream input(path, std::ios::binary);
+                input.seekg(offset + start);
+                input.read(data, count);
+                if (!input)
+                    throw std::runtime_error("CampaignIndex: incomplete read of " + path);
+            });
             return;
         }
         check(length);
-        if (host.defaultProtocol == "https" || host.defaultProtocol == "s3")
+        if (host.defaultProtocol == "globus")
+        {
+            if (tar != archive.tarnames.end())
+                throw std::invalid_argument("Globus campaign access requires individual files");
+            auto params = PrepareGlobusTransport(m_Comm, host.hostname, path, false);
+            ReadOrSchedule([path, params, data, count, offset, start]() {
+                helper::Comm comm;
+                auto file = transport::OpenFile(comm, path, Mode::Read, params, false);
+                file->Read(data, count, offset + start);
+                file->Close();
+            });
+        }
+        else if (host.defaultProtocol == "https" || host.defaultProtocol == "s3")
         {
             const HostConfig *config = nullptr;
             auto options = ADIOS::GetHostOptions().find(host.hostname);
@@ -697,10 +724,21 @@ void CampaignIndexReader::ReadBytes(const Entry &entry, size_t start, size_t cou
                 helper::PutEnv(std::string("AWS_EC2_METADATA_DISABLED=") +
                                (config->isAWS_EC2 ? "false" : "true"));
             }
-            helper::Comm comm;
-            auto file = transport::OpenFile(comm, path, Mode::Read, params, false);
-            file->Read(data, count, offset + start);
-            file->Close();
+            std::shared_ptr<Transport> file;
+            if (params.at("library") != "https")
+            {
+                helper::Comm comm;
+                file = transport::OpenFile(comm, path, Mode::Read, params, false);
+            }
+            ReadOrSchedule([file, path, params, data, count, offset, start]() mutable {
+                if (!file)
+                {
+                    helper::Comm comm;
+                    file = transport::OpenFile(comm, path, Mode::Read, params, false);
+                }
+                file->Read(data, count, offset + start);
+                file->Close();
+            });
         }
         else
         {
@@ -712,22 +750,26 @@ void CampaignIndexReader::ReadBytes(const Entry &entry, size_t start, size_t cou
             auto remote = GetRemoteSimpleFile(setup, path);
             if (!remote || !*remote)
                 throw std::runtime_error("CampaignIndex: cannot open remote file " + path);
-            try
-            {
-                auto handle = remote->Read(offset + start, count, data);
-                if (setup.protocol == HostAccessProtocol::XRootD)
+            auto read = [remote, setup, path, offset, start, count, data]() {
+                try
                 {
-                    if (!handle || !remote->WaitForGet(handle))
+                    auto handle = remote->Read(offset + start, count, data);
+                    if (setup.protocol == HostAccessProtocol::XRootD &&
+                        (!handle || !remote->WaitForGet(handle)))
                         throw std::runtime_error("CampaignIndex: incomplete remote read of " +
                                                  path);
                 }
-            }
-            catch (...)
-            {
+                catch (...)
+                {
+                    remote->Close();
+                    throw;
+                }
                 remote->Close();
-                throw;
-            }
-            remote->Close();
+            };
+            if (setup.protocol == HostAccessProtocol::SSH)
+                read();
+            else
+                ReadOrSchedule(std::move(read), remote.get());
         }
         return;
     }
@@ -868,7 +910,22 @@ CampaignIndexReader::DatasetEngine &CampaignIndexReader::OpenDataset(const Entry
             if (ds.format == FileFormat::ADIOS && metadata.empty())
                 openPath = cacheDir.string();
             io.SetParameter("UUID", ds.uuid);
-            if (host.defaultProtocol == "https" || host.defaultProtocol == "s3")
+            if (host.defaultProtocol == "globus")
+            {
+                if (!tar.empty())
+                    throw std::invalid_argument(
+                        "Globus campaign access requires individual files or BP5 directories");
+                io.AddTransport("File", PrepareGlobusTransport(m_Comm, host.hostname, path,
+                                                               ds.format == FileFormat::ADIOS));
+                if (ds.format == FileFormat::HDF5)
+                    io.SetParameter("RemoteObjectPath", path);
+                else
+                {
+                    io.SetEngine("BP5");
+                    openPath = path;
+                }
+            }
+            else if (host.defaultProtocol == "https" || host.defaultProtocol == "s3")
             {
                 const HostConfig *config = nullptr;
                 auto options = ADIOS::GetHostOptions().find(host.hostname);
@@ -1137,17 +1194,29 @@ void CampaignIndexReader::ReadDataset(Variable<T> &v, T *data)
         const auto source = FindSource(v, start + completed);
         auto *actual = static_cast<Variable<T> *>(source.variable);
         const size_t n = std::min(count - completed, source.steps);
-        actual->m_SelectionType = v.m_SelectionType;
-        actual->m_Start = v.m_Start;
-        actual->m_Count = v.m_Count;
-        actual->m_BlockID = v.m_BlockID;
-        actual->m_MemoryStart = v.m_MemoryStart;
-        actual->m_MemoryCount = v.m_MemoryCount;
-        actual->m_MemSpace = v.m_MemSpace;
-        actual->m_AccuracyRequested = v.m_AccuracyRequested;
-        actual->SetStepSelection({source.step, n});
-        source.engine->Get(*actual, data, Mode::Sync);
-        v.m_AccuracyProvided = actual->m_AccuracyProvided;
+        auto select = [actual, selected = v, source, n]() {
+            actual->m_SelectionType = selected.m_SelectionType;
+            actual->m_Start = selected.m_Start;
+            actual->m_Count = selected.m_Count;
+            actual->m_BlockID = selected.m_BlockID;
+            actual->m_MemoryStart = selected.m_MemoryStart;
+            actual->m_MemoryCount = selected.m_MemoryCount;
+            actual->m_MemSpace = selected.m_MemSpace;
+            actual->m_AccuracyRequested = selected.m_AccuracyRequested;
+            actual->SetStepSelection({source.step, n});
+        };
+        // Set the selection now to calculate the output stride. Restore it in
+        // the job because another queued request may select this same variable.
+        select();
+        auto *accuracy = completed + n == count ? &v.m_AccuracyProvided : nullptr;
+        ReadOrSchedule(
+            [select, source, actual, data, accuracy]() {
+                select();
+                source.engine->Get(*actual, data, Mode::Sync);
+                if (accuracy)
+                    *accuracy = actual->m_AccuracyProvided;
+            },
+            source.engine);
         completed += n;
         if (completed == count)
             return;

@@ -145,12 +145,15 @@ Assuming we are in
 Remote access
 =============
 
-Campaign replicas can be accessed through SSH, HTTPS, S3, or XRootD when the
+Campaign replicas can be accessed through SSH, HTTPS, S3, XRootD, or Globus when the
 corresponding access method is configured in
-``~/.config/hpc-campaign/hosts.yaml``. HTTPS and S3 use direct byte-range
-requests and do not require the campaign connector. They support BP, HDF5,
-image, and text objects, including members of indexed TAR objects. See the
-:doc:`../engines/campaign` engine documentation for HTTPS and S3 configuration.
+``~/.config/hpc-campaign/hosts.yaml``. ADIOS2 supports reading BP, HDF5,
+image, and text objects, including members of indexed TAR objects.
+HTTPS, S3 and Globus use direct byte-range
+requests and do not require the campaign connector but Globus needs access tokens
+for private collections. See
+`hosts.yaml <https://hpc-campaign.readthedocs.io/en/latest/installation.html#config-hpc-campaign-hosts-yaml>`_
+for HTTPS and S3 configuration.
 
 The following example uses SSH port forwarding and runs a remote server to
 read data on the remote host. ``adios2_remote_server`` is included in the
@@ -263,3 +266,80 @@ the passcode to login to OLCF, and logs on screen activity similar to this:
     Got the forward server
     Starting.
     Connected!  Tunnel open ('127.0.0.1', 50492) -> ('160.91.195.184', 22) -> ('dtn.olcf.ornl.gov', 58547)
+
+.. rubric:: Globus campaign replicas
+
+A Globus replica records a collection UUID and a path on that collection.
+You can add a replica with hpc-campaign using its known UUID and path and
+metadata from a local copy. That archive operation needs no Globus login.
+See the `Globus campaign workflow
+<https://hpc-campaign.readthedocs.io/en/latest/usage_api.html#globus-campaign-workflow>`_
+for the full ORNL Constellation authoring example.
+
+For a public dataset, configure the collection's HTTPS origin in
+``~/.config/hpc-campaign/hosts.yaml``. This example sets up the public ORNL
+Constellation collection and lists the campaign made in the authoring
+example:
+
+.. code-block:: console
+
+    $ hpc_campaign globus login 57618e0a-2c99-45ff-9694-24141b92fa17 \
+        --anonymous --endpoint https://g-e320e6.63720f.75bc.data.globus.org
+    $ bpls constellation.aca
+
+If the entry is already in ``hosts.yaml``, run ``bpls`` directly. Reading a
+public object needs no browser authorization or token.
+
+For a protected dataset, first run ``hpc_campaign globus login`` with the
+collection UUID from the archive. Sign in with the identity that can read
+that path. The discovery flow asks for Transfer API authorization and then
+for a collection token.
+
+.. code-block:: console
+
+    $ hpc_campaign globus login PRIVATE_COLLECTION_UUID
+    $ bpls private.aca
+
+When you know the private collection's HTTPS origin and it offers both
+``https`` and ``data_access`` scopes, use one browser authorization instead:
+
+.. code-block:: console
+
+    $ hpc_campaign globus login PRIVATE_COLLECTION_UUID --endpoint https://private-collection.example.org
+    $ bpls private.aca
+
+For a collection requiring only ``https``, use the discovery flow above.
+ADIOS2 uses the HTTPS endpoint from ``hosts.yaml`` and the saved collection
+token for protected reads. ``bpls`` opens no browser. Run the login command
+again when the token expires. Both programs honor
+``ADIOS2_GLOBUS_RUNTIME_DIR`` for the owner-only credential directory.
+Globus replicas use the synchronous ``https`` file transport, which requires
+libcurl and a collection that supports HTTPS byte ranges. Collection lookup
+and credential discovery happen in the campaign engine.
+
+The HTTPS transport also supports non-Globus OAuth2 bearer tokens through a
+``credential_file`` transport parameter. The private JSON file contains
+``origin`` (the exact HTTPS origin, including any explicit port),
+``access_token``, and ``expires_at`` (Unix time in seconds). Token acquisition
+and renewal are external to ADIOS2; reopen the transport after renewing the
+record. Redirects are rejected, and a token is used only with its recorded
+origin. Without a credential file, HTTPS reads are anonymous.
+
+Existing ``cache``, ``recheck_metadata``, ``filenameintar``, ``hostname``,
+``path``, ``ca_file``, and ``verbose`` transport parameters remain supported.
+Metadata caching applies to ``md.idx``, ``md.0``, and ``mmd.0``. Campaigns
+that provide encoded metadata directly to the BP reader bypass these reads.
+
+
+.. rubric:: Deferred campaign reads
+
+Both campaign readers support concurrent deferred reads through
+``Get(..., Mode::Deferred)`` followed by ``PerformGets()`` (or ``EndStep()``
+or ``Close()``). The ``Threads`` engine parameter bounds the number of
+concurrent read jobs; ``1`` runs them serially. The default, also selected
+by ``0``, is the available hardware concurrency capped at eight.
+
+Independent text/image file reads use separate transports. Operations on
+the same child dataset engine stay ordered; that engine can also use its
+own internal read threads. Archive/database access and shared SSH connection
+operations remain on the calling thread. Synchronous gets remain blocking.

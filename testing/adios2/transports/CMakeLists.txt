@@ -8,3 +8,6 @@
 #------------------------------------------------------------------------------#
 
 gtest_add_tests_helper(File MPI_NONE "" Transports. "")
+if(ADIOS2_HAVE_CURL)
+  target_link_libraries(Test.Transports.File.Serial CURL::libcurl)
+endif()
