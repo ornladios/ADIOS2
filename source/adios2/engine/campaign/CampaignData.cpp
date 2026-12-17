@@ -834,7 +834,7 @@ std::vector<char> DecodeCampaignText(const CampaignReplica &rep, const std::vect
 {
     if (rep.textCompression.empty() || rep.textCompression == "none")
         return stored;
-    if (rep.textLength >= std::numeric_limits<size_t>::max())
+    if (rep.textLength >= (std::numeric_limits<size_t>::max)())
         throw std::runtime_error("Campaign: decoded text length is too large");
     // One spare output byte lets decoders consume trailers even for empty text.
     std::vector<char> result(rep.textLength + 1);
@@ -860,10 +860,10 @@ std::vector<char> DecodeCampaignText(const CampaignReplica &rep, const std::vect
             stream.next_in =
                 reinterpret_cast<Bytef *>(const_cast<char *>(stored.data() + consumed));
             stream.avail_in = static_cast<uInt>(
-                std::min<size_t>(stored.size() - consumed, std::numeric_limits<uInt>::max()));
+                std::min<size_t>(stored.size() - consumed, (std::numeric_limits<uInt>::max)()));
             stream.next_out = reinterpret_cast<Bytef *>(result.data() + produced);
             stream.avail_out = static_cast<uInt>(
-                std::min<size_t>(result.size() - produced, std::numeric_limits<uInt>::max()));
+                std::min<size_t>(result.size() - produced, (std::numeric_limits<uInt>::max)()));
             const auto in = stream.avail_in, out = stream.avail_out;
             status = inflate(&stream, Z_NO_FLUSH);
             consumed += in - stream.avail_in;
@@ -917,10 +917,10 @@ std::vector<char> DecodeCampaignText(const CampaignReplica &rep, const std::vect
             }
             stream.next_in = const_cast<char *>(stored.data() + consumed);
             stream.avail_in = static_cast<unsigned>(
-                std::min<size_t>(stored.size() - consumed, std::numeric_limits<unsigned>::max()));
+                std::min<size_t>(stored.size() - consumed, (std::numeric_limits<unsigned>::max)()));
             stream.next_out = result.data() + produced;
             stream.avail_out = static_cast<unsigned>(
-                std::min<size_t>(result.size() - produced, std::numeric_limits<unsigned>::max()));
+                std::min<size_t>(result.size() - produced, (std::numeric_limits<unsigned>::max)()));
             const auto in = stream.avail_in, out = stream.avail_out;
             status = BZ2_bzDecompress(&stream);
             consumed += in - stream.avail_in;

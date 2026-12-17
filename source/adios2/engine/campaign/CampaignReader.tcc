@@ -163,7 +163,8 @@ void CampaignReader::GetSyncTCC(Variable<T> &variable, T *data)
                 }
                 auto decoded = DecodeCampaignText(compressedRep, stored);
                 if (variable.m_Count[0])
-                    std::memcpy(data, decoded.data() + variable.m_Start[0], variable.m_Count[0]);
+                    std::memcpy(static_cast<void *>(data), decoded.data() + variable.m_Start[0],
+                                variable.m_Count[0]);
             }
             else if (it->second.local && !it->second.path.empty())
             {
