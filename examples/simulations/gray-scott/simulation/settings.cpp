@@ -7,6 +7,7 @@
 #include "settings.h"
 
 #include <fstream>
+#include <stdexcept>
 
 #include "json.hpp"
 
@@ -30,7 +31,11 @@ void to_json(nlohmann::json &j, const Settings &s)
                        {"adios_config", s.adios_config},
                        {"adios_span", s.adios_span},
                        {"adios_memory_selection", s.adios_memory_selection},
-                       {"mesh_type", s.mesh_type}};
+                       {"mesh_type", s.mesh_type},
+                       {"grid_type", s.grid_type},
+                       {"domain_size", s.domain_size},
+                       {"stretch", s.stretch},
+                       {"seed_half_width", s.seed_half_width}};
 }
 
 void from_json(const nlohmann::json &j, Settings &s)
@@ -54,6 +59,16 @@ void from_json(const nlohmann::json &j, Settings &s)
     j.at("adios_span").get_to(s.adios_span);
     j.at("adios_memory_selection").get_to(s.adios_memory_selection);
     j.at("mesh_type").get_to(s.mesh_type);
+    // Optional keys: older settings files that lack them keep the uniform-grid behavior.
+    // Values are validated here so a bad setting fails at startup, not mid-run.
+    s.grid_type = j.value("grid_type", std::string("uniform"));
+    s.domain_size = j.value("domain_size", 0.0);
+    s.stretch = j.value("stretch", 0.0);
+    s.seed_half_width = j.value("seed_half_width", 0.0);
+    if (s.grid_type != "uniform" && s.grid_type != "rectilinear")
+        throw std::invalid_argument("grid_type must be \"uniform\" or \"rectilinear\"");
+    if (s.stretch < 0.0 || s.stretch >= 1.0)
+        throw std::invalid_argument("stretch must be in [0,1)");
 }
 
 Settings::Settings()
@@ -77,6 +92,10 @@ Settings::Settings()
     adios_span = false;
     adios_memory_selection = false;
     mesh_type = "image";
+    grid_type = "uniform";
+    domain_size = 0.0;
+    stretch = 0.0;
+    seed_half_width = 0.0;
 }
 
 Settings Settings::from_json(const std::string &fname)

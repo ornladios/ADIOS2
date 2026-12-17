@@ -57,6 +57,20 @@ void print_simulator_settings(const GrayScott &s)
               << std::endl;
 }
 
+void print_grid_settings(const Settings &s, const GrayScott &sim)
+{
+    std::cout << "grid type:        " << s.grid_type << std::endl;
+    if (sim.is_rectilinear())
+    {
+        // Smallest cells are at the domain center, largest at the edges (see face_pos)
+        const auto f = sim.face_coords(0);
+        std::cout << "domain size:      " << sim.domain_length() << std::endl;
+        std::cout << "stretch:          " << s.stretch << std::endl;
+        std::cout << "min/max spacing:  " << f[f.size() / 2] - f[f.size() / 2 - 1] << " / "
+                  << f[1] - f[0] << std::endl;
+    }
+}
+
 int main(int argc, char **argv)
 {
     int provided;
@@ -103,12 +117,21 @@ int main(int argc, char **argv)
         Writer writer_main(settings, sim, io_main);
         writer_main.open(settings.output, (restart_step > 0));
 
+        // Collective call, so every rank evaluates it; only rank 0 prints the warning below.
+        // The check is advisory: the run continues even if dt is too large.
+        const double dt_max = sim.max_stable_dt();
         if (rank == 0)
         {
             print_io_settings(io_main);
             std::cout << "========================================" << std::endl;
             print_settings(settings, restart_step);
             print_simulator_settings(sim);
+            print_grid_settings(settings, sim);
+            if (settings.dt > dt_max)
+            {
+                std::cout << "WARNING: dt=" << settings.dt << " exceeds the explicit diffusion"
+                          << " stability limit " << dt_max << " for this grid" << std::endl;
+            }
             std::cout << "========================================" << std::endl;
         }
 

@@ -50,7 +50,8 @@ if(ADIOS2_HAVE_MPI)
       "simulation/settings-files.json"
       "simulation/settings-staging.json"
       "simulation/settings-inline.json"
-      "plot/decomp.py" "plot/gsplot.py" "plot/pdfplot.py"
+      "simulation/settings-rectilinear.json"
+      "plot/decomp.py" "plot/gsplot.py" "plot/pdfplot.py" "plot/gs2vtr.py"
       "README.md"
       DESTINATION ${CMAKE_INSTALL_PREFIX}/share/adios2/gray-scott)
 
