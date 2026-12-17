@@ -35,3 +35,8 @@ if(ADIOS2_HAVE_AWSSDK)
   endif()
   target_link_libraries(Test.Unit.AWSSDKTransport.Serial aws-cpp-sdk-s3 aws-cpp-sdk-core)
 endif()
+
+if(ADIOS2_HAVE_Campaign)
+  gtest_add_tests_helper(CampaignReads MPI_NONE "" Unit. "")
+  target_link_libraries(Test.Unit.CampaignReads.Serial Threads::Threads)
+endif()

@@ -97,6 +97,73 @@ class TestCampaignRead(unittest.TestCase):
             np.testing.assert_array_equal(reader.read("data.bp/values"), self.values)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_deferred_byte_selections(self):
+        payload = b"0123456789abcdef"
+        for embedded in (False, True):
+            for image in (False, True):
+                path = self.root / "bytes.aca"
+                path.unlink(missing_ok=True)
+                name = "image.png" if image else "text.txt"
+                (self.root / name).write_bytes(payload)
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.executescript(SCHEMA)
+                    db.execute("INSERT INTO info VALUES ('ACA','bytes','0.8',0)")
+                    db.execute(
+                        "INSERT INTO host VALUES (?,?,0,0,?)",
+                        (
+                            "fixture-remote" if embedded else socket.gethostname(),
+                            "127.0.0.1:1",
+                            "https" if embedded else "",
+                        ),
+                    )
+                    db.execute("INSERT INTO directory VALUES (1,?,0,0)", (str(self.root),))
+                    db.execute("INSERT INTO archive VALUES (1,'','https',NULL)")
+                    db.execute(
+                        "INSERT INTO dataset VALUES (?, 'bytes-uuid',0,0,?,0,0)",
+                        (name, "IMAGE" if image else "TEXT"),
+                    )
+                    db.execute(
+                        "INSERT INTO replica VALUES (1,1,1,0,?,0,0,0,?)", (name, len(payload))
+                    )
+                    if image:
+                        db.execute("INSERT INTO resolution VALUES (1,2,2)")
+                    if embedded:
+                        db.execute(
+                            "INSERT INTO file VALUES (1,?,0,?,?,0,'',?)",
+                            (name, len(payload), len(payload), payload),
+                        )
+                        db.execute("INSERT INTO repfiles VALUES (1,1)")
+                for threads in ("1", "4", "0"):
+                    with self.subTest(embedded=embedded, image=image, threads=threads):
+                        adios = adios2.Adios()
+                        io = adios.declare_io("bytes")
+                        io.set_parameters(
+                            {
+                                "Threads": threads,
+                                "CachePath": str(self.root / "cache"),
+                                "Hostname": socket.gethostname(),
+                            }
+                        )
+                        engine = io.open(str(path), adios2.Mode.ReadRandomAccess)
+                        var = io.inquire_variable(name + ("/2x2" if image else ""))
+                        self.assertIsNotNone(var)
+                        dtype = np.uint8 if image else np.int8
+                        a, b = np.zeros(4, dtype), np.zeros(5, dtype)
+                        var.set_selection([[2], [4]])
+                        engine.get(var, a, adios2.Mode.Deferred)
+                        var.set_selection([[9], [5]])
+                        engine.get(var, b, adios2.Mode.Deferred)
+                        self.assertFalse(a.any())
+                        engine.perform_gets()
+                        self.assertEqual(a.tobytes(), payload[2:6])
+                        self.assertEqual(b.tobytes(), payload[9:14])
+                        engine.perform_gets()
+                        a.fill(0)
+                        var.set_selection([[2], [4]])
+                        engine.get(var, a, adios2.Mode.Deferred)
+                        engine.close()
+                        self.assertEqual(a.tobytes(), payload[2:6])
+
     def test_07(self):
         self.check_read("0.7")
 

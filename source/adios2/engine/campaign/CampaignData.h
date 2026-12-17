@@ -20,16 +20,25 @@
 
 namespace adios2
 {
+namespace helper
+{
+class Comm;
+}
+
 namespace core
 {
 namespace engine
 {
 
+// Validate HTTPS access before opening a campaign replica with embedded metadata.
+Params PrepareGlobusTransport(const helper::Comm &comm, const std::string &collection,
+                              std::string &path, bool bp5);
+
 struct CampaignHost
 {
     std::string hostname;
     std::string longhostname;
-    std::string defaultProtocol; // empty, or "https" or "s3"
+    std::string defaultProtocol; // empty, "https", "s3", or "globus"
     std::vector<size_t> dirIdx;  // index in CampaignData.directory global list of dirs
 };
 
