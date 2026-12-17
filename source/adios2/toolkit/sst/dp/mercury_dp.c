@@ -835,6 +835,7 @@ extern CP_DP_Interface LoadMercuryDP()
     mercuryDPInterface.initWriter = MercuryInitWriter;
     mercuryDPInterface.initWriterPerReader = MercuryInitWriterPerReader;
     mercuryDPInterface.provideWriterDataToReader = MercuryProvideWriterDataToReader;
+    mercuryDPInterface.connectWriterPerReader = NULL;
 
     mercuryDPInterface.readRemoteMemory = (CP_DP_ReadRemoteMemoryFunc)MercuryReadRemoteMemory;
     mercuryDPInterface.waitForCompletion = MercuryWaitForCompletion;
