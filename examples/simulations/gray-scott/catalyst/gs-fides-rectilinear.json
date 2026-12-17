@@ -1,0 +1,63 @@
+{
+  "VTK-Rectilinear-grid": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "relative",
+        "filename": "gs.bp"
+      }
+    ],
+    "step_information": {
+      "data_source": "source",
+      "variable": "step"
+    },
+    "coordinate_system": {
+      "array": {
+        "array_type": "cartesian_product",
+        "x_array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "coords_x"
+        },
+        "y_array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "coords_y"
+        },
+        "z_array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "coords_z"
+        }
+      }
+    },
+    "cell_set": {
+      "cell_set_type": "structured",
+      "dimensions": {
+        "source": "variable_dimensions",
+        "data_source": "source",
+        "variable": "U"
+      }
+    },
+    "fields": [
+      {
+        "name": "U",
+        "association": "points",
+        "array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "U"
+        }
+      },
+      {
+        "name": "V",
+        "association": "points",
+        "array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "V"
+        }
+      }
+    ]
+  }
+}

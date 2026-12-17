@@ -33,6 +33,25 @@ public:
     void iterate();
     void restart(std::vector<double> &u, std::vector<double> &v);
 
+    // ---- Rectilinear grid support ----
+    // grid_type="uniform" keeps the original unit-spacing grid and code path. With
+    // grid_type="rectilinear" the cubic domain [0, domain_size]^3 is divided into L cells
+    // per axis whose widths vary smoothly (see face_pos), identically along x, y and z.
+    // The solution lives at cell centers; the same L+1 cell-face positions are used on
+    // every rank, so coordinates can be queried without communication.
+    bool is_rectilinear() const { return rectilinear; }
+    // Physical edge length of the domain (equals L for the default unit spacing)
+    double domain_length() const { return domain_L; }
+    // Global cell-face positions, L+1 values. `axis` is unused for now because all three
+    // axes share one mapping; it is kept so per-axis stretching can be added later.
+    std::vector<double> face_coords(int axis) const;
+    // Global cell-center positions, L values (what the writer outputs as point coordinates
+    // for Fides/ParaView). `axis` is unused, as above.
+    std::vector<double> center_coords(int axis) const;
+    // Largest dt for which explicit Euler diffusion is stable on this grid (set by the
+    // smallest cell). Collective over `comm`: every rank must call it.
+    double max_stable_dt() const;
+
     const std::vector<double> &u_ghost() const;
     const std::vector<double> &v_ghost() const;
 
@@ -46,6 +65,23 @@ protected:
     Settings settings;
 
     std::vector<double> u, v, u2, v2;
+
+    // Grid geometry, filled by init_grid(). Index [a] is the axis (0=x, 1=y, 2=z).
+    bool rectilinear = false;
+    double domain_L = 0.0;  // physical domain edge length
+    double stretch_a = 0.0; // stretch parameter in use (0 for uniform spacing)
+    // Per axis, for this rank's local cells including the ghost layer (index 0..size+1):
+    // cell center position and cell width.
+    std::vector<double> cen[3], wid[3];
+    // Per axis, for local cells 1..size: finite-volume Laplacian coefficients for the
+    // neighbor below/above, lm = 1/(w_i*(c_i-c_{i-1})) and lp = 1/(w_i*(c_{i+1}-c_i)).
+    // On a unit grid both are 1, which recovers the original 7-point stencil.
+    std::vector<double> lm[3], lp[3];
+    // Global position of cell face j along an axis. Defined for any integer j (also -1
+    // and L+1, needed for ghost cells) by periodic extension of the mapping.
+    double face_pos(long j) const;
+    // Compute cen/wid/lm/lp for this rank. Must run after init_mpi() (needs offsets/sizes).
+    void init_grid();
 
     int rank, procs;
     int west, east, up, down, north, south;
