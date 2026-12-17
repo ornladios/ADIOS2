@@ -276,3 +276,17 @@ function(setup_libversion_dir dir)
     endif()
   endforeach()
 endfunction()
+
+# Find an optional Campaign codec using the same header/library checks as our
+# Find modules. Keep the cache variables available for custom installations.
+function(adios2_find_campaign_codec codec header library)
+  find_path(CAMPAIGN_${codec}_INCLUDE_DIR NAMES ${header})
+  find_library(CAMPAIGN_${codec}_LIBRARY NAMES ${library})
+
+  include(FindPackageHandleStandardArgs)
+  find_package_handle_standard_args(CAMPAIGN_${codec}
+    REQUIRED_VARS CAMPAIGN_${codec}_INCLUDE_DIR CAMPAIGN_${codec}_LIBRARY)
+  mark_as_advanced(CAMPAIGN_${codec}_INCLUDE_DIR CAMPAIGN_${codec}_LIBRARY)
+
+  set(ADIOS2_CAMPAIGN_HAVE_${codec} ${CAMPAIGN_${codec}_FOUND} PARENT_SCOPE)
+endfunction()
