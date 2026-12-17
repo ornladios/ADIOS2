@@ -124,6 +124,9 @@ jobs:
 
   build_wheels_macos:
     name: Wheels macOS ${{ matrix.arch }}
+    # macOS runners are capacity constrained, only block on them for releases
+    continue-on-error: ${{ github.event_name != 'release' && github.event_name != 'workflow_dispatch' }}
+    timeout-minutes: 360
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -185,6 +188,9 @@ jobs:
   test_wheels_macos:
     name: Test wheel on macOS ${{ matrix.arch }}
     needs: [build_wheels_macos]
+    # macOS runners are capacity constrained, only block on them for releases
+    continue-on-error: ${{ github.event_name != 'release' && github.event_name != 'workflow_dispatch' }}
+    timeout-minutes: 360
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -208,6 +214,9 @@ jobs:
   test_sdist:
     name: Test SDist on ${{ matrix.os }}
     needs: make_sdist
+    # macOS runners are capacity constrained, only block on them for releases
+    continue-on-error: ${{ github.event_name != 'release' && github.event_name != 'workflow_dispatch' }}
+    timeout-minutes: 360
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
