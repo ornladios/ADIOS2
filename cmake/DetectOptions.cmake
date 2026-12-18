@@ -784,6 +784,14 @@ elseif(ADIOS2_USE_Campaign)
   endif()
 endif()
 
+# Optional codecs for compressed Campaign files.
+if(ADIOS2_HAVE_Campaign)
+  adios2_find_campaign_codec(ZSTD zstd.h zstd)
+  adios2_find_campaign_codec(LZMA lzma.h lzma)
+  adios2_find_campaign_codec(BZIP2 bzlib.h bz2)
+  adios2_find_campaign_codec(LZ4 lz4frame.h lz4)
+endif()
+
 # FindSQLite3 provided SQLite::SQLite3 prior to CMake 4.3, which renamed it
 # to SQLite3::SQLite3: https://cmake.org/cmake/help/latest/module/FindSQLite3.html
 if(SQLite3_FOUND AND NOT TARGET SQLite3::SQLite3) # CMake < 4.3

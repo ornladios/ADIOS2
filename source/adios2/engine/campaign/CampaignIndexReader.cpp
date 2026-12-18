@@ -592,7 +592,8 @@ void CampaignIndexReader::ReadBytes(const Entry &entry, size_t start, size_t cou
             continue;
         const auto file = rep.files.front();
         const auto length = archive.files.at(file).lengthOriginal;
-        check(length);
+        const auto compressed = !rep.textCompression.empty() && rep.textCompression != "none";
+        check(compressed ? rep.textLength : length);
         std::string key;
         if (rep.hasKey)
         {
@@ -610,6 +611,7 @@ void CampaignIndexReader::ReadBytes(const Entry &entry, size_t start, size_t cou
         // the requested bytes into the caller's (possibly smaller) buffer.
         std::vector<char> bytes(length);
         archive.ReadToMemory(bytes.data(), file, key);
+        bytes = DecodeCampaignText(rep, bytes);
         if (count)
             std::memcpy(data, bytes.data() + start, count);
         return;
@@ -653,6 +655,27 @@ void CampaignIndexReader::ReadBytes(const Entry &entry, size_t start, size_t cou
             offset = std::get<0>(info.begin()->second);
             length = std::get<1>(info.begin()->second);
         }
+        const bool compressed = !rep.textCompression.empty() && rep.textCompression != "none";
+        const auto requestedStart = start;
+        const auto requestedCount = count;
+        char *requestedData = data;
+        std::vector<char> stored;
+        if (compressed)
+        {
+            check(rep.textLength);
+            stored.resize(length);
+            start = 0;
+            count = length;
+            data = stored.data();
+        }
+        auto finish = [&]() {
+            if (compressed)
+            {
+                auto decoded = DecodeCampaignText(rep, stored);
+                if (requestedCount)
+                    std::memcpy(requestedData, decoded.data() + requestedStart, requestedCount);
+            }
+        };
         std::string path = archive.directory.at(rep.dirIdx).path + PathSeparator + filename;
         if (local)
         {
@@ -771,6 +794,7 @@ void CampaignIndexReader::ReadBytes(const Entry &entry, size_t start, size_t cou
             else
                 ReadOrSchedule(std::move(read), remote.get());
         }
+        finish();
         return;
     }
     throw std::runtime_error("CampaignIndex: no readable replica for " + entry.datasetName);

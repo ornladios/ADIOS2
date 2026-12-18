@@ -320,6 +320,13 @@ if(ADIOS2_HAVE_Campaign)
     engine/campaign/CampaignData.cpp
     engine/campaign/CampaignManager.cpp)
   target_link_libraries(adios2_core PRIVATE SQLite3::SQLite3 ZLIB::ZLIB)
+  foreach(codec IN ITEMS ZSTD LZMA BZIP2 LZ4)
+    if(ADIOS2_CAMPAIGN_HAVE_${codec})
+      target_include_directories(adios2_core PRIVATE ${CAMPAIGN_${codec}_INCLUDE_DIR})
+      target_link_libraries(adios2_core PRIVATE ${CAMPAIGN_${codec}_LIBRARY})
+      target_compile_definitions(adios2_core PRIVATE ADIOS2_CAMPAIGN_HAVE_${codec})
+    endif()
+  endforeach()
 
   if(ADIOS2_HAVE_Sodium)
     target_link_libraries(adios2_core PRIVATE sodium)

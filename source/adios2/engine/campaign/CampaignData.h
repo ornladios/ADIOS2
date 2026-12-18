@@ -112,12 +112,17 @@ struct CampaignReplica
     bool deleted;
     bool hasKey;
     size_t keyIdx;
+    std::string textCompression;
+    uint64_t textLength = 0;
     uint64_t size;             // replica size on remote location (may exceed 4 GB on 32-bit)
     std::vector<size_t> files; // file indices in CampaignDataset, ordered by fileid
     // image replicas have resolution information (ds.format == FileFormat::IMAGE)
     size_t x;
     size_t y;
 };
+
+// Decode the complete stored representation before applying a byte selection.
+std::vector<char> DecodeCampaignText(const CampaignReplica &rep, const std::vector<char> &stored);
 
 struct CampaignDataset
 {

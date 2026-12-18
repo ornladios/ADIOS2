@@ -26,10 +26,23 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <zlib.h>
+#ifdef ADIOS2_CAMPAIGN_HAVE_LZMA
+#include <lzma.h>
+#endif
+#ifdef ADIOS2_CAMPAIGN_HAVE_BZIP2
+#include <bzlib.h>
+#endif
+#ifdef ADIOS2_CAMPAIGN_HAVE_LZ4
+#include <lz4frame.h>
+#endif
+#ifdef ADIOS2_CAMPAIGN_HAVE_ZSTD
+#include <zstd.h>
+#endif
 
 #ifdef ADIOS2_HAVE_SODIUM
 #include <sodium.h>
@@ -798,6 +811,185 @@ void CampaignData::ReadDatabase()
                                              "SQL error on reading TEXT records:" + m);
         sqlite3_free(zErrMsg);
     }
+    Query table(db, "SELECT name FROM sqlite_master WHERE type='table' AND name='text_storage'");
+    if (table.Next())
+    {
+        Query storage(db, "SELECT replicaid, compression, lenorig FROM text_storage");
+        while (storage.Next())
+            for (auto &dataset : datasets)
+            {
+                auto replica = dataset.second.replicas.find(storage.Integer(0));
+                if (replica != dataset.second.replicas.end())
+                {
+                    replica->second.textCompression = storage.Text(1);
+                    if (storage.Integer(2) < 0)
+                        throw std::runtime_error("Campaign: negative decoded text length");
+                    replica->second.textLength = storage.Integer(2);
+                }
+            }
+    }
+}
+
+std::vector<char> DecodeCampaignText(const CampaignReplica &rep, const std::vector<char> &stored)
+{
+    if (rep.textCompression.empty() || rep.textCompression == "none")
+        return stored;
+    if (rep.textLength >= (std::numeric_limits<size_t>::max)())
+        throw std::runtime_error("Campaign: decoded text length is too large");
+    // One spare output byte lets decoders consume trailers even for empty text.
+    std::vector<char> result(rep.textLength + 1);
+    auto invalid = []() {
+        throw std::runtime_error("Campaign: invalid compressed text or decoded length mismatch");
+    };
+    size_t consumed = 0, produced = 0;
+    if (rep.textCompression == "gzip")
+    {
+        z_stream stream{};
+        if (inflateInit2(&stream, 15 + 16) != Z_OK)
+            invalid();
+        struct End
+        {
+            z_stream *stream;
+            ~End() { inflateEnd(stream); }
+        } end{&stream};
+        int status = Z_OK;
+        do
+        {
+            if (status == Z_STREAM_END && inflateReset2(&stream, 15 + 16) != Z_OK)
+                invalid();
+            stream.next_in =
+                reinterpret_cast<Bytef *>(const_cast<char *>(stored.data() + consumed));
+            stream.avail_in = static_cast<uInt>(
+                std::min<size_t>(stored.size() - consumed, (std::numeric_limits<uInt>::max)()));
+            stream.next_out = reinterpret_cast<Bytef *>(result.data() + produced);
+            stream.avail_out = static_cast<uInt>(
+                std::min<size_t>(result.size() - produced, (std::numeric_limits<uInt>::max)()));
+            const auto in = stream.avail_in, out = stream.avail_out;
+            status = inflate(&stream, Z_NO_FLUSH);
+            consumed += in - stream.avail_in;
+            produced += out - stream.avail_out;
+            if ((status != Z_OK && status != Z_STREAM_END) ||
+                (in == stream.avail_in && out == stream.avail_out))
+                invalid();
+        } while (status != Z_STREAM_END || consumed < stored.size());
+    }
+#ifdef ADIOS2_CAMPAIGN_HAVE_LZMA
+    else if (rep.textCompression == "xz")
+    {
+        lzma_stream stream = LZMA_STREAM_INIT;
+        if (lzma_stream_decoder(&stream, UINT64_MAX, LZMA_CONCATENATED) != LZMA_OK)
+            invalid();
+        struct End
+        {
+            lzma_stream *stream;
+            ~End() { lzma_end(stream); }
+        } end{&stream};
+        stream.next_in = reinterpret_cast<const uint8_t *>(stored.data());
+        stream.avail_in = stored.size();
+        stream.next_out = reinterpret_cast<uint8_t *>(result.data());
+        stream.avail_out = result.size();
+        if (lzma_code(&stream, LZMA_FINISH) != LZMA_STREAM_END)
+            invalid();
+        consumed = stored.size() - stream.avail_in;
+        produced = result.size() - stream.avail_out;
+    }
+#endif
+#ifdef ADIOS2_CAMPAIGN_HAVE_BZIP2
+    else if (rep.textCompression == "bzip2")
+    {
+        bz_stream stream{};
+        if (BZ2_bzDecompressInit(&stream, 0, 0) != BZ_OK)
+            invalid();
+        struct End
+        {
+            bz_stream *stream;
+            ~End() { BZ2_bzDecompressEnd(stream); }
+        } end{&stream};
+        int status = BZ_OK;
+        do
+        {
+            if (status == BZ_STREAM_END)
+            {
+                BZ2_bzDecompressEnd(&stream);
+                stream = bz_stream{};
+                if (BZ2_bzDecompressInit(&stream, 0, 0) != BZ_OK)
+                    invalid();
+            }
+            stream.next_in = const_cast<char *>(stored.data() + consumed);
+            stream.avail_in = static_cast<unsigned>(
+                std::min<size_t>(stored.size() - consumed, (std::numeric_limits<unsigned>::max)()));
+            stream.next_out = result.data() + produced;
+            stream.avail_out = static_cast<unsigned>(
+                std::min<size_t>(result.size() - produced, (std::numeric_limits<unsigned>::max)()));
+            const auto in = stream.avail_in, out = stream.avail_out;
+            status = BZ2_bzDecompress(&stream);
+            consumed += in - stream.avail_in;
+            produced += out - stream.avail_out;
+            if ((status != BZ_OK && status != BZ_STREAM_END) ||
+                (in == stream.avail_in && out == stream.avail_out))
+                invalid();
+        } while (status != BZ_STREAM_END || consumed < stored.size());
+    }
+#endif
+#ifdef ADIOS2_CAMPAIGN_HAVE_LZ4
+    else if (rep.textCompression == "lz4")
+    {
+        LZ4F_dctx *context = nullptr;
+        if (LZ4F_isError(LZ4F_createDecompressionContext(&context, LZ4F_VERSION)))
+            invalid();
+        std::unique_ptr<LZ4F_dctx, decltype(&LZ4F_freeDecompressionContext)> owner(
+            context, LZ4F_freeDecompressionContext);
+        size_t remaining = 1;
+        while (consumed < stored.size())
+        {
+            size_t in = stored.size() - consumed, out = result.size() - produced;
+            remaining = LZ4F_decompress(context, result.data() + produced, &out,
+                                        stored.data() + consumed, &in, nullptr);
+            if (LZ4F_isError(remaining) || (!in && !out))
+                invalid();
+            consumed += in;
+            produced += out;
+        }
+        if (remaining)
+            invalid();
+    }
+#endif
+    else if (rep.textCompression != "zstd")
+        throw std::runtime_error(
+            "Campaign: unsupported text compression or missing codec library: " +
+            rep.textCompression);
+    else
+    {
+#ifdef ADIOS2_CAMPAIGN_HAVE_ZSTD
+        std::vector<char> &decoded = result;
+        auto context = ZSTD_createDStream();
+        if (!context)
+            throw std::runtime_error("Campaign: cannot allocate zstd decoder");
+        std::unique_ptr<ZSTD_DStream, decltype(&ZSTD_freeDStream)> owner(context, ZSTD_freeDStream);
+        ZSTD_initDStream(context);
+        ZSTD_inBuffer input{stored.data(), stored.size(), 0};
+        ZSTD_outBuffer output{decoded.data(), decoded.size(), 0};
+        size_t remaining = 1;
+        while (input.pos < input.size)
+        {
+            auto before = input.pos;
+            auto produced = output.pos;
+            remaining = ZSTD_decompressStream(context, &output, &input);
+            if (ZSTD_isError(remaining) || (before == input.pos && produced == output.pos))
+                throw std::runtime_error("Campaign: invalid zstd text or decoded length mismatch");
+        }
+        if (remaining || output.pos != rep.textLength)
+            throw std::runtime_error("Campaign: truncated zstd text or decoded length mismatch");
+        decoded.resize(rep.textLength);
+        return decoded;
+#else
+        throw std::runtime_error("Campaign: zstd text requires a build with libzstd");
+#endif
+    }
+    if (consumed != stored.size() || produced != rep.textLength)
+        invalid();
+    result.resize(rep.textLength);
+    return result;
 }
 
 static int sqlcb_tarinfo(void *p, int argc, char **argv, char **azColName)
