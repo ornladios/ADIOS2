@@ -473,6 +473,15 @@ void BP5Writer::ReroutingCommunicationLoop()
                         for (size_t i = 0; i < subCoordRanks.size(); ++i)
                         {
                             int scRank = subCoordRanks[i];
+                            // Don't message ourselves, a late reply could land in the next
+                            // timestep, when we might not be the GC.
+                            if (scRank == m_RankMPI && scRank != idleWriter)
+                            {
+                                groupState[i].m_currentStatus =
+                                    writerQueue.empty() ? WriterGroupState::Status::IDLE
+                                                        : WriterGroupState::Status::WRITING;
+                                continue;
+                            }
                             // No need to query the sender of the WRITER_IDLE msg for status
                             if (scRank != idleWriter)
                             {
