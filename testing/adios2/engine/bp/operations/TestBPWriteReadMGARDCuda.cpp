@@ -167,9 +167,9 @@ void MGARDAccuracySmall(const std::string tolerance)
 #if ADIOS2_USE_MPI
     MPI_Comm_rank(MPI_COMM_WORLD, &mpiRank);
     MPI_Comm_size(MPI_COMM_WORLD, &mpiSize);
-    const std::string fname("BPWRMGARD1D_" + tolerance + "_MPI.bp");
+    const std::string fname("BPWRMGARDCU1D_" + tolerance + "_MPI.bp");
 #else
-    const std::string fname("BPWRMGARD1D_" + tolerance + ".bp");
+    const std::string fname("BPWRMGARDCU1D_" + tolerance + ".bp");
 #endif
 
 #if ADIOS2_USE_MPI
