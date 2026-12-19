@@ -34,7 +34,8 @@ adios2::Accuracy Operator::GetAccuracy() const noexcept { return m_AccuracyProvi
 // PROTECTED
 
 Dims Operator::ConvertDims(const Dims &dimensions, const DataType type, const size_t targetDims,
-                           const bool enforceDims, const size_t defaultDimSize) const
+                           const bool enforceDims, const size_t defaultDimSize,
+                           const size_t minDimSize) const
 {
 
     if (targetDims < 1)
@@ -45,16 +46,17 @@ Dims Operator::ConvertDims(const Dims &dimensions, const DataType type, const si
 
     Dims ret = dimensions;
 
-    while (true)
+    // Merge axes shorter than minDimSize into a neighbor (the default 2 drops size-1 axes)
+    for (size_t i = 0; i < ret.size() && ret.size() > 1;)
     {
-        auto it = std::find(ret.begin(), ret.end(), 1);
-        if (it == ret.end())
+        if (ret[i] < minDimSize)
         {
-            break;
+            ret[i + 1 < ret.size() ? i + 1 : i - 1] *= ret[i];
+            ret.erase(ret.begin() + i);
         }
         else
         {
-            ret.erase(it);
+            ++i;
         }
     }
 
