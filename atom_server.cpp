@@ -242,7 +242,7 @@ main(int argc, char **argv)
 }
 
 static void
-process_data(char* buf, char *response)
+process_data(char* buf, char *response, size_t response_size)
 {
     switch (buf[0]) {
     case 'P':
@@ -259,12 +259,7 @@ process_data(char* buf, char *response)
 	if (sscanf(&buf[1], "%d", &atom) != 1)
 	    break;
 	str = atom_to_string(stringhash, valuehash, atom);
-	response[0] = 'S';
-	if (str) {
-	    strncpy(&response[1], str, MAXBUFLEN-1);
-	} else {
-	    response[1] = 0;
-	}
+	snprintf(response, response_size, "S%s", str ? str : "");
 	if (verbose)
 	    printf("Sending %s\n", response);
 	return;
@@ -273,7 +268,7 @@ process_data(char* buf, char *response)
 	/* request translation of string to a numeric value */
 	int value = string_to_atom(stringhash, valuehash, &buf[1]);
 
-	snprintf(response, MAXBUFLEN, "N%d", value);
+	snprintf(response, response_size, "N%d", value);
 	if (verbose)
 	    printf("Sending %s\n", response);
 	return;
@@ -284,6 +279,8 @@ process_data(char* buf, char *response)
 	char *str;
 
 	atom = strtol(&buf[1], &str, 10);
+	if (*str != ' ')
+	    break;
 	str++;
 	{
 	    auto it = stringhash->find(str);
@@ -293,7 +290,7 @@ process_data(char* buf, char *response)
 		if (verbose)
 		    printf("Atom cache inconsistency, tried to associate string \"%s\" with value %d\n	Previous association was value %d\n",
 			   str, atom, atom_entry->atom);
-		snprintf(response, MAXBUFLEN, "E%d %s", atom_entry->atom,
+		snprintf(response, response_size, "E%d %s", atom_entry->atom,
 			atom_entry->atom_string);
 		if (verbose)
 		    printf("Sending %s\n", response);
@@ -310,7 +307,7 @@ process_data(char* buf, char *response)
 		if (verbose)
 		    printf("Atom cache inconsistency, tried to associate value %d with string \"%s\"\n	Previous association was string \"%s\"\n",
 			   atom, str, atom_entry->atom_string);
-		snprintf(response, MAXBUFLEN, "E%d %s", atom_entry->atom,
+		snprintf(response, response_size, "E%d %s", atom_entry->atom,
 			atom_entry->atom_string);
 		if (verbose)
 		    printf("Sending %s\n", response);
@@ -342,7 +339,7 @@ handle_udp_data(int sockfd)
 	printf("UDP recd. %s\n", buf);
 
     response[0] = 0;
-    process_data(buf, response);
+    process_data(buf, response, sizeof(response));
 
     if (response[0] != 0) {
 	int len = (int)strlen(response);
@@ -367,12 +364,18 @@ handle_tcp_data(int sockfd)
 	    perror("read");
 	}
 	close_client(sockfd);
+	return;
+    }
+    if (len >= sizeof(buf)) {
+	close_client(sockfd);
+	return;
     }
     if ((numbytes = read(sockfd, &buf, len)) != len) {
 	if ((numbytes == -1) && (errno != EBADF)){
 	    perror("read");
 	}
 	close_client(sockfd);
+	return;
     }
     buf[len] = 0;
 
@@ -380,7 +383,7 @@ handle_tcp_data(int sockfd)
 	printf("TCP recd. %s\n", buf);
 
     response[1] = 0;
-    process_data(buf, &response[1]);
+    process_data(buf, &response[1], sizeof(response) - 1);
 
     if (response[1] != 0) {
 	unsigned len = (unsigned) strlen(&response[1]);
