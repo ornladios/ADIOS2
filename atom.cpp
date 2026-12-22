@@ -355,6 +355,9 @@ set_string_and_atom(atom_server as, char *str, atom_t atom)
 	if (read(as->tcp_fd, (char*)buf, 1) != 1) {
 	    return;
 	}
+	if (buf[0] > MAXDATASIZE - 2) {
+	    return;
+	}
 	if (read(as->tcp_fd, (char*)&buf[1], buf[0]) != buf[0]) {
 	    return;
 	}
@@ -369,7 +372,7 @@ set_string_and_atom(atom_server as, char *str, atom_t atom)
 	    as->their_addr.sin_addr.s_addr = 0;
 	    return;
 	}
-	if ((numbytes = recvfrom(as->sockfd, (char*)&buf[1], MAXDATASIZE - 1, 0,
+	if ((numbytes = recvfrom(as->sockfd, (char*)&buf[1], MAXDATASIZE - 2, 0,
 				 (struct sockaddr *) &(as->their_addr), &addr_len)) != -1) {
 	    /* actually got a message back ! */
 	    buf[numbytes+1] = 0;
@@ -548,11 +551,15 @@ string_from_atom(atom_server as, atom_t atom)
 	set_blocking(as, 1);	/* set server fd blocking */
 	buf[1] = 0;
 	while (buf[1] != 'S') {
-	    if ((numbytes = read(as->tcp_fd, buf, 1)) == -1) {
+	    unsigned char msg_len;
+	    if ((numbytes = read(as->tcp_fd, (char*)&msg_len, 1)) != 1) {
 		perror("read");
 		return NULL;
 	    }
-	    if ((numbytes = read(as->tcp_fd, &buf[1], buf[0])) != buf[0]) {
+	    if (msg_len > MAXDATASIZE - 2) {
+		return NULL;
+	    }
+	    if ((numbytes = read(as->tcp_fd, &buf[1], msg_len)) != msg_len) {
 		perror("read2");
 		return NULL;
 	    }
