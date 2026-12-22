@@ -649,7 +649,7 @@ jobs:
           ccache-codeql
     - run: ccache -z
     - name: Initialize CodeQL
-      uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v3
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v3
       with:
         languages: cpp, actions
         source-root: source
@@ -660,7 +660,7 @@ jobs:
         gha/scripts/ci/gh-actions/run.sh configure
         gha/scripts/ci/gh-actions/run.sh build
     - name: Perform CodeQL Analysis
-      uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v3
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v3
       with:
         output: sarif-results
         upload: failure-only
@@ -674,7 +674,7 @@ jobs:
         input: sarif-results/cpp.sarif
         output: sarif-results/cpp.sarif
     - name: Upload SARIF
-      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v3
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v3
       with:
         sarif_file: sarif-results
     - name: Upload loc as a Build Artifact
