@@ -913,7 +913,7 @@ TEST(BPWriteMemSelReadGhost, ReadSideMemorySelection2D)
         // one process, so it has nothing to pair with.
         GTEST_SKIP() << "writes and reads in one process";
     }
-    const std::string fname("BPReadSideMemSel2D.bp");
+    const std::string fname("BPReadSideMemSel2D" + UniqName + ".bp");
     const size_t Ny = 4, Nx = 6;
     const size_t ghost = 1;
     // Rank 0 writes and reads the whole array by itself.  The communicator has
