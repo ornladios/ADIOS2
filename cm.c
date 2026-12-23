@@ -2552,6 +2552,13 @@ extern int CM_pbio_query(CMConnection conn, CMTransport trans, char *buffer, siz
 	 }
      }
 
+     if ((data_length < 0) || (attr_length < 0)) {
+	 if (!conn->closed) {
+	     CMtrace_out(cm, CMLowLevelVerbose, "CM - negative message length on connection %p, failing it\n", conn);
+	     INT_CMConnection_failed(conn);
+	 }
+	 return 0;
+     }
      if ((ssize_t)length < header_len + data_length + attr_length) {
 	 return (size_t)(header_len + data_length + attr_length -
 	     (ssize_t)length);
@@ -2599,7 +2606,14 @@ extern int CM_pbio_query(CMConnection conn, CMTransport trans, char *buffer, siz
      }
      data_buffer = base + attr_length;
      if (attr_length != 0) {
-	 attrs = CMdecode_attr_from_xmit(conn->cm, base);
+	 attrs = CMdecode_attr_from_xmit(conn->cm, base, attr_length);
+	 if (attrs == NULL) {
+	     if (!conn->closed) {
+		 CMtrace_out(cm, CMLowLevelVerbose, "CM - malformed attribute list on connection %p, failing it\n", conn);
+		 INT_CMConnection_failed(conn);
+	     }
+	     return 0;
+	 }
 	 if (CMtrace_on(conn->cm, CMDataVerbose)) {
 	     fprintf(cm->CMTrace_file, "CM - Incoming read attributes -> ");
 	     fdump_attr_list(cm->CMTrace_file, attrs);
