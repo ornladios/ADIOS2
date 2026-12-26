@@ -442,7 +442,7 @@ internal_cm_network_submit(CManager cm, CMbuffer cm_data_buf,
 #define CMadd_ref_attr_list(cm, l) CMint_add_ref_attr_list(cm, l, __FILE__, __LINE__)
 #define CMattr_copy_list(cm, l) CMint_attr_copy_list(cm, l, __FILE__, __LINE__)
 #define CMattr_merge_lists(cm, l1, l2) CMint_attr_merge_lists(cm, l1, l2, __FILE__, __LINE__)
-#define CMdecode_attr_from_xmit(cm, l) CMint_decode_attr_from_xmit(cm, l, __FILE__, __LINE__)
+#define CMdecode_attr_from_xmit(cm, l, len) CMint_decode_attr_from_xmit(cm, l, len, __FILE__, __LINE__)
 
 extern attr_list CMint_create_attr_list(CManager cm, char *file, int line);
 extern void CMint_free_attr_list(CManager cm, attr_list l, char *file, int line);
@@ -450,7 +450,7 @@ extern attr_list CMint_add_ref_attr_list(CManager cm, attr_list l, char *file, i
 extern attr_list CMint_attr_copy_list(CManager cm, attr_list l, char *file, int line);
 extern void CMint_attr_merge_lists(CManager cm, attr_list l1, attr_list l2, 
 					char *file, int line);
-extern attr_list CMint_decode_attr_from_xmit(CManager cm, void * buf, char *file, int line);
+extern attr_list CMint_decode_attr_from_xmit(CManager cm, void * buf, size_t len, char *file, int line);
 extern void* INT_CMrealloc(void *ptr, size_t size);
 extern void* INT_CMmalloc(size_t size);
 #define malloc(x) INT_CMmalloc(x)
