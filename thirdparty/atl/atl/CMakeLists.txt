@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.14)
 # The directory label is used for CDash to treat ATL as a subproject of GTKorvo
 set(CMAKE_DIRECTORY_LABELS ATL)
 
-project(ATL VERSION 2.4.1 LANGUAGES C CXX)
+project(ATL VERSION 2.4.2 LANGUAGES C CXX)
 
 # Some boilerplate to setup nice output directories
 include(GNUInstallDirs)
@@ -182,6 +182,10 @@ if(BUILD_TESTING)
   add_executable(attr_test attr_test.c)
   target_link_libraries(attr_test atl)
   add_test(NAME atl_attr_test COMMAND attr_test)
+
+  add_executable(attr_decode_test attr_decode_test.c)
+  target_link_libraries(attr_decode_test atl)
+  add_test(NAME atl_attr_decode_test COMMAND attr_decode_test)
 
   add_executable(atom_test atom_test.c)
   target_link_libraries(atom_test atl)

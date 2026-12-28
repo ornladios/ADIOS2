@@ -13,6 +13,7 @@ extern "C" {
 #endif
 #endif
 
+#include <stddef.h>
 #ifndef _STDINT_H
 #include <stdint.h>
 #endif
@@ -208,6 +209,10 @@ encode_attr_for_xmit(attr_list l, AttrBuffer b, int *length);
 
 extern attr_list 
 decode_attr_from_xmit(void * buf);
+
+/* decode at most buf_len bytes; returns NULL if the buffer is malformed */
+extern attr_list
+decode_attr_from_xmit_len(void * buf, size_t buf_len);
 
 extern int 
 atl_base64_decode(unsigned char *input, unsigned char *output);

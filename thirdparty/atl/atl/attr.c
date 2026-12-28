@@ -1171,11 +1171,12 @@ attr_list_from_string(const char * str)
 {
     attr_list ret_val;
     unsigned char *output;
+    int len;
     if (str == NULL) return NULL;
 
     output = (unsigned char *)strdup(str);
-    base64_decode((unsigned char *)str, output);
-    ret_val = decode_attr_from_xmit(output);
+    len = base64_decode((unsigned char *)str, output);
+    ret_val = (len < 0) ? NULL : decode_attr_from_xmit_len(output, (size_t) len);
     free(output);
     return ret_val;
 }
@@ -1539,8 +1540,11 @@ compare_attr_p_by_val (attr_p a1, attr_p a2)
 
   if (a1->val_type == a2->val_type)
     {
-      if (a1->val_type == Attr_Int4 ||
-	  a1->val_type == Attr_Int8)
+      if (a1->val_type == Attr_Int4)
+	{
+	  eq = (a1->value.u.i == a2->value.u.i);
+	}
+      else if (a1->val_type == Attr_Int8)
 	{
 	  eq = ATTR_INT4_8_EQ(a1,a2);
 	}
@@ -1804,18 +1808,24 @@ byte_swap(char *buf, int len)
 }
 
 extern attr_list
-decode_attr_from_xmit(void * buf)
+decode_attr_from_xmit_len(void * buf, size_t buf_len)
 {
     int_attr_p header = (int_attr_p) buf;
-    int iattr_size = sizeof(struct int_attr_struct) + 
-	(header->int_attr_count -1) * sizeof(int_attr);
-    attr_list l = internal_create_attr_list(header->int_attr_count,
-					    header->other_attr_count);
-    /* byte swap if the encoders byte order is not equal to ours */
-    int bswap = header->byte_order != WORDS_BIGENDIAN;
-    char *optr = (char*)buf + iattr_size;
+    const char *optr = (const char *) buf;
+    size_t left = buf_len;
+    size_t iattr_size;
+    attr_list l;
+    int bswap;
     int i;
-    
+
+    if ((buf == NULL) || (left < 4)) return NULL;
+    iattr_size = 4 + (size_t) header->int_attr_count * sizeof(int_attr);
+    if (left < iattr_size) return NULL;
+    l = internal_create_attr_list(header->int_attr_count,
+				  header->other_attr_count);
+    /* byte swap if the encoders byte order is not equal to ours */
+    bswap = header->byte_order != WORDS_BIGENDIAN;
+
     memcpy(l->l.list.iattrs, buf, iattr_size);
     l->l.list.iattrs->byte_order = WORDS_BIGENDIAN; /* overwrite original */
     if (bswap) {
@@ -1824,62 +1834,82 @@ decode_attr_from_xmit(void * buf)
 	    byte_swap((char*)&l->l.list.iattrs->iattr[i].value, 4);
 	}
     }
+    optr += iattr_size;
+    left -= iattr_size;
     for (i=0; i< header->other_attr_count; i++) {
-	memcpy(&l->l.list.attributes[i], optr, 8);
+	attr *a = &l->l.list.attributes[i];
+	if (left < 8) goto malformed;
+	memcpy(a, optr, 8);
 	if (bswap) {
-	    byte_swap((char*)&l->l.list.attributes[i].attr_id, 4);
-	    byte_swap((char*)&l->l.list.attributes[i].val_type, 4);
+	    byte_swap((char*)&a->attr_id, 4);
+	    byte_swap((char*)&a->val_type, 4);
 	}
 	optr += 8;
-	switch(l->l.list.attributes[i].val_type) {
-	case Attr_Int4:
-	case Attr_Undefined:
-	case Attr_Float16:
-	case Attr_Float4:
-	    assert(0);
-	    break;
+	left -= 8;
+	switch(a->val_type) {
 	case Attr_Int8:
-	    memcpy(&l->l.list.attributes[i].value, optr, 8);
-	    if (bswap) byte_swap((char*)&l->l.list.attributes[i].value, 8);
-	    optr += 8;
-	    break;
 	case Attr_Float8:
-	    memcpy(&l->l.list.attributes[i].value, optr, 8);
-	    if (bswap) byte_swap((char*)&l->l.list.attributes[i].value, 8);
+	    if (left < 8) goto malformed;
+	    memcpy(&a->value, optr, 8);
+	    if (bswap) byte_swap((char*)&a->value, 8);
 	    optr += 8;
+	    left -= 8;
 	    break;
 	case Attr_Atom:
-	    memcpy(&l->l.list.attributes[i].value, optr, 4);
-	    if (bswap) byte_swap((char*)&l->l.list.attributes[i].value, 4);
+	    if (left < 4) goto malformed;
+	    memcpy(&a->value, optr, 4);
+	    if (bswap) byte_swap((char*)&a->value, 4);
 	    optr += 4;
+	    left -= 4;
 	    break;
 	case Attr_Opaque:
 	case Attr_String: {
-	    int2 len = *(int2*)optr;
-	    int pad_len;
+	    int2 len;
+	    size_t pad_len;
+	    if (left < 2) goto malformed;
+	    memcpy(&len, optr, 2);
 	    if (bswap) byte_swap((char*)&len, 2);
-	    pad_len = roundup4(len + 2) - 2;
 	    optr += 2;
-	    if (l->l.list.attributes[i].val_type == Attr_String) {
-		char *value = malloc(len);
+	    left -= 2;
+	    if (len < 0) goto malformed;
+	    pad_len = roundup4(len + 2) - 2;
+	    /* the final string or opaque need not carry its padding */
+	    if (left < (size_t) len) goto malformed;
+	    if (a->val_type == Attr_String) {
+		char *value;
+		if ((len == 0) || (optr[len - 1] != 0)) goto malformed;
+		value = malloc(len);
 		memcpy(value, optr, len);
-		l->l.list.attributes[i].value.u.p = value;
+		a->value.u.p = value;
 	    } else {
 		attr_opaque op;
 		op.length = len;
 		op.buffer = malloc(len);
 		memcpy(op.buffer, optr, len);
-		l->l.list.attributes[i].value.u.o = op;
+		a->value.u.o = op;
 	    }
+	    if (left < pad_len) pad_len = left;
 	    optr += pad_len;
+	    left -= pad_len;
 	    break;
 	  }
-	case Attr_List:
-	    assert(0);
-	    break;
+	default:
+	    goto malformed;
 	}
     }
     return l;
+
+ malformed:
+    /* only the first i attributes were decoded; free just those */
+    l->l.list.iattrs->other_attr_count = i;
+    free_attr_list(l);
+    return NULL;
+}
+
+extern attr_list
+decode_attr_from_xmit(void * buf)
+{
+    return decode_attr_from_xmit_len(buf, SIZE_MAX);
 }
 
 
