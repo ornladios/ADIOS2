@@ -21,6 +21,7 @@
 #include "adios2/toolkit/remote/Remote.h" // EncodedStringToParams
 #include <evpath.h>
 
+#include <algorithm>
 #include <cstdio>  // remove
 #include <cstring> // strerror
 #include <errno.h> // errno
@@ -402,14 +403,15 @@ void ReturnResponseThread(CMConnection conn, CMFormat ReadResponseFormat, AnonAD
         // op.SetAccuracy(Accuracy(GetMsg->error, GetMsg->norm, GetMsg->relative));
         T *CompressedData = (T *)malloc(Response.Size);
         log_output("    Allocated for compressed output: " + readable_size(Response.Size));
-        adios2::Dims c;
-        if (stepCount <= 1)
+        // operators get row-major dims; steps are outermost
+        adios2::Dims c = count;
+        if (f->m_io->m_ArrayOrder != ArrayOrdering::RowMajor)
         {
-            c = count;
+            std::reverse(c.begin(), c.end());
         }
-        else
+        if (stepCount > 1)
         {
-            c = helper::DimsWithStep(stepCount, count);
+            c = helper::DimsWithStep(stepCount, c);
         }
         size_t result = op->Operate((char *)RawData, {}, c, vartype, (char *)CompressedData);
         log_output("    Compressed result size = " + readable_size(result));

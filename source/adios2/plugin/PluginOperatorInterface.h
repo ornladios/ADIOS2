@@ -47,6 +47,9 @@ public:
      * @param type data type of the elements
      * @param bufferOut output buffer for transformed data
      * @return size of data written to bufferOut
+     *
+     * blockStart and blockCount are always row-major (last axis contiguous), whatever the
+     * writer's array ordering.
      */
     virtual size_t Operate(const char *dataIn, const Dims &blockStart, const Dims &blockCount,
                            const DataType type, char *bufferOut) = 0;
