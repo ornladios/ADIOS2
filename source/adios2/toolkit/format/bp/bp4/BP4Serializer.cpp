@@ -158,6 +158,8 @@ void BP4Serializer::PutProcessGroupIndex(const std::string &ioName, const std::s
     // write name to metadata
     PutNameRecord(ioName, metadataBuffer);
 
+    m_IsRowMajor = helper::IsRowMajor(hostLanguage);
+
     // write if data is column major in metadata and data
     const char columnMajor = (helper::IsRowMajor(hostLanguage) == false) ? 'y' : 'n';
     helper::InsertToBuffer(metadataBuffer, &columnMajor);

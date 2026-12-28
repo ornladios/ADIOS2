@@ -66,10 +66,12 @@ size_t CompressZFP::Operate(const char *dataIn, const Dims &blockStart, const Di
     MakeCommonHeader(bufferOut, bufferOutOffset, bufferVersion);
 
     const size_t ndims = blockCount.size();
+    // zfp's x varies fastest; V1 stores the dims in zfp order
+    const Dims zfpCount(blockCount.rbegin(), blockCount.rend());
 
     // zfp V1 metadata
     PutParameter(bufferOut, bufferOutOffset, ndims);
-    for (const auto &d : blockCount)
+    for (const auto &d : zfpCount)
     {
         PutParameter(bufferOut, bufferOutOffset, d);
     }
@@ -81,9 +83,9 @@ size_t CompressZFP::Operate(const char *dataIn, const Dims &blockStart, const Di
     // zfp V1 metadata end
 
 #ifdef ADIOS2_HAVE_ZFP_4D
-    Dims convertedDims = ConvertDims(blockCount, type, 4);
+    Dims convertedDims = ConvertDims(zfpCount, type, 4);
 #else
-    Dims convertedDims = ConvertDims(blockCount, type, 3);
+    Dims convertedDims = ConvertDims(zfpCount, type, 3);
 #endif
 
     zfp_field *field = GetZFPField(dataIn, convertedDims, type);

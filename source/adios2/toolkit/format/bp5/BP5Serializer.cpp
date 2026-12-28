@@ -861,15 +861,19 @@ void BP5Serializer::Marshal(void *Variable, const char *Name, const DataType Typ
                 if (Offsets)
                     tmpOffsets.push_back(Offsets[i]);
             }
-            size_t AllocSize =
-                VB->m_Operations[0]->GetEstimatedSize(ElemCount, ElemSize, DimCount, Count);
+            const bool isRowMajor = m_Engine->m_IO.m_ArrayOrder == ArrayOrdering::RowMajor;
+            // estimate with the row-major dims Operate() gets
+            const Dims estCount = isRowMajor ? tmpCount : Dims(tmpCount.rbegin(), tmpCount.rend());
+            size_t AllocSize = VB->m_Operations[0]->GetEstimatedSize(ElemCount, ElemSize, DimCount,
+                                                                     estCount.data());
             BufferV::BufferPos pos = CurDataBuffer->Allocate(AllocSize, ElemSize);
             char *CompressedData = (char *)GetPtr(pos.bufferIdx, pos.posInBuffer);
             DataOffset = m_PriorDataBufferSizeTotal + pos.globalPos;
             Params operatorParams = core::CreateOperatorParams(m_Engine, VB);
             VB->m_Operations[0]->AddExtraParameters(operatorParams);
-            CompressedSize = VB->m_Operations[0]->Operate((const char *)Data, tmpOffsets, tmpCount,
-                                                          (DataType)Rec->Type, CompressedData);
+            CompressedSize =
+                VB->m_Operations[0]->OperateBlock((const char *)Data, tmpOffsets, tmpCount,
+                                                  (DataType)Rec->Type, CompressedData, isRowMajor);
             // if the operator was not applied
             if (CompressedSize == 0)
                 CompressedSize = helper::CopyMemoryWithOpHeader(

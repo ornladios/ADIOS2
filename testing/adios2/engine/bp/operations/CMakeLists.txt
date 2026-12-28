@@ -19,6 +19,10 @@ file(MAKE_DIRECTORY ${BP4_DIR})
 file(MAKE_DIRECTORY ${BP5_DIR})
 file(MAKE_DIRECTORY ${DAOS_DIR})
 
+if(ADIOS2_HAVE_ZFP OR ADIOS2_HAVE_SZ OR ADIOS2_HAVE_SZ3 OR ADIOS2_HAVE_MGARD)
+  bp_gtest_add_tests_helper(WriteReadOperatorOrdering MPI_NONE)
+endif()
+
 if(ADIOS2_HAVE_SZ)
   bp_gtest_add_tests_helper(WriteReadSZ MPI_ALLOW)
   gtest_add_tests_helper(SzComplex MPI_ALLOW BPWriteRead Engine. "")

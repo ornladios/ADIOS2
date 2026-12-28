@@ -95,6 +95,18 @@ size_t Operator::Operate(const char *dataIn, const Dims &blockStart, const Dims 
     return 0;
 }
 
+size_t Operator::OperateBlock(const char *dataIn, const Dims &blockStart, const Dims &blockCount,
+                              const DataType type, char *bufferOut, const bool isRowMajor)
+{
+    if (isRowMajor)
+    {
+        return Operate(dataIn, blockStart, blockCount, type, bufferOut);
+    }
+    const Dims start(blockStart.rbegin(), blockStart.rend());
+    const Dims count(blockCount.rbegin(), blockCount.rend());
+    return Operate(dataIn, start, count, type, bufferOut);
+}
+
 size_t Operator::InverseOperate(const char *bufferIn, const size_t sizeIn, char *dataOut)
 {
     return 0;
