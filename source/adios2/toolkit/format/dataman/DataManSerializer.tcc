@@ -140,8 +140,9 @@ void DataManSerializer::PutData(const T *inputData, const std::string &varName,
         m_CompressBuffer.reserve(std::accumulate(varCount.begin(), varCount.end(), sizeof(T),
                                                  std::multiplies<size_t>()));
 
-        datasize = ops[0]->Operate(reinterpret_cast<const char *>(inputData), varStart, varCount,
-                                   helper::GetDataType<T>(), m_CompressBuffer.data());
+        datasize =
+            ops[0]->OperateBlock(reinterpret_cast<const char *>(inputData), varStart, varCount,
+                                 helper::GetDataType<T>(), m_CompressBuffer.data(), m_IsRowMajor);
         if (datasize == 0) // operator was not applied
             datasize = helper::CopyMemoryWithOpHeader(
                 reinterpret_cast<const char *>(inputData), varCount, helper::GetDataType<T>(),

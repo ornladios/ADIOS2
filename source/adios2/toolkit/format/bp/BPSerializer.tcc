@@ -360,9 +360,9 @@ template <class T>
 void BPSerializer::PutOperationPayloadInBuffer(const core::Variable<T> &variable,
                                                const typename core::Variable<T>::BPInfo &blockInfo)
 {
-    size_t outputSize = blockInfo.Operations[0]->Operate(
+    size_t outputSize = blockInfo.Operations[0]->OperateBlock(
         reinterpret_cast<char *>(blockInfo.Data), blockInfo.Start, blockInfo.Count, variable.m_Type,
-        m_Data.m_Buffer.data() + m_Data.m_Position);
+        m_Data.m_Buffer.data() + m_Data.m_Position, m_IsRowMajor);
 
     if (outputSize == 0) // the operator was not applied
         outputSize = helper::CopyMemoryWithOpHeader(
