@@ -76,9 +76,19 @@ public:
      * @return size of compressed buffer
      * This is the default Operate API and will be used if it exists in the subclass.  It should be
      * used preferentially if the operator does not require per-invocation parameters.
+     *
+     * blockStart and blockCount are always row-major (last axis contiguous), whatever the
+     * writer's array ordering.  Writers call OperateBlock(), which arranges this.
      */
     virtual size_t Operate(const char *dataIn, const Dims &blockStart, const Dims &blockCount,
                            const DataType type, char *bufferOut);
+
+    /**
+     * Calls Operate() with row-major dimensions, reversing them for a column-major block.
+     * @param isRowMajor true if blockStart/blockCount are in row-major order
+     */
+    size_t OperateBlock(const char *dataIn, const Dims &blockStart, const Dims &blockCount,
+                        const DataType type, char *bufferOut, const bool isRowMajor);
 
     /**
      * @param bufferIn
