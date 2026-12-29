@@ -39,6 +39,7 @@ if(ADIOS2_HAVE_ZFP)
   bp_gtest_add_tests_helper(WriteReadZfpConfig MPI_ALLOW)
 
   gtest_add_tests_helper(ZfpComplex MPI_ALLOW BPWriteRead Engine. "")
+  bp_gtest_add_tests_helper(WriteReadZfpComplexParts MPI_NONE)
 
   foreach(tgt
       ${Test.Engine.BP.WriteReadZfpConfig-TARGETS}
