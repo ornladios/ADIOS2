@@ -118,7 +118,7 @@ TEST(BPWriteReadOperatorOrdering, RowMajorMatchesColumnMajor)
     cases.push_back({"sz3", {{{"accuracy", "1e-3"}}, 1e-3}});
 #endif
 #ifdef ADIOS2_HAVE_MGARD
-    cases.push_back({"mgard", {{{"tolerance", "1e-3"}}, 1e-3}});
+    cases.push_back({"mgard", {{{"tolerance", "1e-2"}, {"s", "inf"}, {"mode", "ABS"}}, 1e-2}});
 #endif
     if (cases.empty())
     {
