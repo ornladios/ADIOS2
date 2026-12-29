@@ -52,6 +52,13 @@ zfp_type GetZfpType(DataType type);
 
 zfp_stream *GetZFPStream(const Dims &dimensions, DataType type, const Params &parameters);
 
+/**
+ * Field for the real or imaginary part of interleaved complex data: every other value, from data
+ * @param dimensions zfp order (x fastest), in complex elements
+ * @param type Float or Double
+ */
+zfp_field *GetZFPComplexPartField(const char *data, const Dims &dimensions, DataType type);
+
 CompressZFP::CompressZFP(const Params &parameters)
 : Operator("zfp", COMPRESS_ZFP, "compress", parameters)
 {
@@ -60,18 +67,21 @@ CompressZFP::CompressZFP(const Params &parameters)
 size_t CompressZFP::Operate(const char *dataIn, const Dims &blockStart, const Dims &blockCount,
                             const DataType type, char *bufferOut)
 {
-    const uint8_t bufferVersion = 1;
+    // V1 for real data, V3 for complex.  Never write V2: released readers return its raw bytes
+    // as data.
+    const bool isComplex = type == DataType::FloatComplex || type == DataType::DoubleComplex;
+    const uint8_t bufferVersion = isComplex ? 3 : 1;
     size_t bufferOutOffset = 0;
 
     MakeCommonHeader(bufferOut, bufferOutOffset, bufferVersion);
 
     const size_t ndims = blockCount.size();
-    // zfp's x varies fastest; V1 stores the dims in zfp order
+    // zfp's x varies fastest; V1 stores the dims in zfp order, V3 in row-major order
     const Dims zfpCount(blockCount.rbegin(), blockCount.rend());
 
-    // zfp V1 metadata
+    // zfp V1/V3 metadata
     PutParameter(bufferOut, bufferOutOffset, ndims);
-    for (const auto &d : zfpCount)
+    for (const auto &d : isComplex ? blockCount : zfpCount)
     {
         PutParameter(bufferOut, bufferOutOffset, d);
     }
@@ -80,7 +90,13 @@ size_t CompressZFP::Operate(const char *dataIn, const Dims &blockStart, const Di
     PutParameter(bufferOut, bufferOutOffset, static_cast<uint8_t>(ZFP_VERSION_MINOR));
     PutParameter(bufferOut, bufferOutOffset, static_cast<uint8_t>(ZFP_VERSION_PATCH));
     PutParameters(bufferOut, bufferOutOffset, m_Parameters);
-    // zfp V1 metadata end
+    // zfp V1/V3 metadata end
+
+    if (isComplex)
+    {
+        return bufferOutOffset +
+               CompressComplex(dataIn, blockCount, type, bufferOut + bufferOutOffset);
+    }
 
 #ifdef ADIOS2_HAVE_ZFP_4D
     Dims convertedDims = ConvertDims(zfpCount, type, 4);
@@ -128,6 +144,10 @@ size_t CompressZFP::InverseOperate(const char *bufferIn, const size_t sizeIn, ch
     {
         // TODO: if a Version 2 zfp buffer is being implemented, put it here
         // and keep the DecompressV1 routine for backward compatibility
+    }
+    else if (bufferVersion == 3)
+    {
+        return DecompressV3(bufferIn + bufferInOffset, sizeIn - bufferInOffset, dataOut);
     }
     else
     {
@@ -205,6 +225,121 @@ size_t CompressZFP::DecompressV1(const char *bufferIn, const size_t sizeIn, char
     stream_close(bitstream);
 
     return helper::GetTotalSize(convertedDims, helper::GetDataTypeSize(type));
+}
+
+size_t CompressZFP::CompressComplex(const char *dataIn, const Dims &blockCount, const DataType type,
+                                    char *bufferOut)
+{
+    const DataType partType = type == DataType::FloatComplex ? DataType::Float : DataType::Double;
+#ifdef ADIOS2_HAVE_ZFP_4D
+    const Dims convertedDims = ConvertDims(blockCount, partType, 4);
+#else
+    const Dims convertedDims = ConvertDims(blockCount, partType, 3);
+#endif
+    const Dims zfpDims(convertedDims.rbegin(), convertedDims.rend());
+
+    // size of the real stream, then the real and imaginary streams
+    size_t bufferOutOffset = 0;
+    const size_t realSizeOffset = bufferOutOffset;
+    PutParameter(bufferOut, bufferOutOffset, static_cast<size_t>(0));
+
+    for (size_t part = 0; part < 2; ++part)
+    {
+        zfp_field *field = GetZFPComplexPartField(dataIn + part * helper::GetDataTypeSize(partType),
+                                                  zfpDims, partType);
+        zfp_stream *stream = GetZFPStream(zfpDims, partType, m_Parameters);
+
+        const size_t maxSize = zfp_stream_maximum_size(stream, field);
+        bitstream *bitstream = stream_open(bufferOut + bufferOutOffset, maxSize);
+        zfp_stream_set_bit_stream(stream, bitstream);
+        zfp_stream_rewind(stream);
+
+        const size_t sizeOut = zfp_compress(stream, field);
+
+        zfp_field_free(field);
+        zfp_stream_close(stream);
+        stream_close(bitstream);
+
+        if (sizeOut == 0)
+        {
+            helper::Throw<std::runtime_error>("Operator", "CompressZFP", "CompressComplex",
+                                              "zfp failed, compressed buffer size is 0");
+        }
+        if (part == 0)
+        {
+            size_t pos = realSizeOffset;
+            PutParameter(bufferOut, pos, sizeOut);
+        }
+        bufferOutOffset += sizeOut;
+    }
+
+    return bufferOutOffset;
+}
+
+size_t CompressZFP::DecompressV3(const char *bufferIn, const size_t sizeIn, char *dataOut)
+{
+    size_t bufferInOffset = 0;
+
+    const size_t ndims = GetParameter<size_t, size_t>(bufferIn, bufferInOffset);
+    Dims blockCount(ndims);
+    for (size_t i = 0; i < ndims; ++i)
+    {
+        blockCount[i] = GetParameter<size_t, size_t>(bufferIn, bufferInOffset);
+    }
+    const DataType type = GetParameter<DataType>(bufferIn, bufferInOffset);
+    this->m_VersionInfo = " Data is compressed using ZFP Version " +
+                          std::to_string(GetParameter<uint8_t>(bufferIn, bufferInOffset)) + "." +
+                          std::to_string(GetParameter<uint8_t>(bufferIn, bufferInOffset)) + "." +
+                          std::to_string(GetParameter<uint8_t>(bufferIn, bufferInOffset)) +
+                          ". Please make sure a compatible version is used for decompression.";
+    const Params parameters = GetParameters(bufferIn, bufferInOffset);
+    const size_t realSize = GetParameter<size_t, size_t>(bufferIn, bufferInOffset);
+
+    if (type != DataType::FloatComplex && type != DataType::DoubleComplex)
+    {
+        helper::Throw<std::runtime_error>("Operator", "CompressZFP", "DecompressV3",
+                                          "V3 buffer holds " + ToString(type) +
+                                              ", expected a complex type");
+    }
+    const DataType partType = type == DataType::FloatComplex ? DataType::Float : DataType::Double;
+#ifdef ADIOS2_HAVE_ZFP_4D
+    const Dims convertedDims = ConvertDims(blockCount, partType, 4);
+#else
+    const Dims convertedDims = ConvertDims(blockCount, partType, 3);
+#endif
+    const Dims zfpDims(convertedDims.rbegin(), convertedDims.rend());
+
+    for (size_t part = 0; part < 2; ++part)
+    {
+        const size_t partSize = part == 0 ? realSize : sizeIn - bufferInOffset;
+        if (partSize > sizeIn - bufferInOffset)
+        {
+            helper::Throw<std::runtime_error>("Operator", "CompressZFP", "DecompressV3",
+                                              "real stream size exceeds the buffer");
+        }
+        zfp_field *field = GetZFPComplexPartField(
+            dataOut + part * helper::GetDataTypeSize(partType), zfpDims, partType);
+        zfp_stream *stream = GetZFPStream(zfpDims, partType, parameters);
+
+        bitstream *bitstream = stream_open(const_cast<char *>(bufferIn + bufferInOffset), partSize);
+        zfp_stream_set_bit_stream(stream, bitstream);
+        zfp_stream_rewind(stream);
+
+        const size_t status = zfp_decompress(stream, field);
+
+        zfp_field_free(field);
+        zfp_stream_close(stream);
+        stream_close(bitstream);
+
+        if (!status)
+        {
+            helper::Throw<std::runtime_error>("Operator", "CompressZFP", "DecompressV3",
+                                              "zfp failed to decompress");
+        }
+        bufferInOffset += partSize;
+    }
+
+    return helper::GetTotalSize(blockCount, helper::GetDataTypeSize(type));
 }
 
 zfp_type GetZfpType(DataType type)
@@ -286,6 +421,36 @@ zfp_field *GetZFPField(const char *data, const Dims &dimensions, DataType type)
                                               ToString(type));
     }
 
+    return field;
+}
+
+zfp_field *GetZFPComplexPartField(const char *data, const Dims &dimensions, DataType type)
+{
+    zfp_field *field = GetZFPField(data, dimensions, type);
+
+    // in scalars: re and im alternate, so each axis steps over twice the elements below it
+    ptrdiff_t stride[4] = {2, 0, 0, 0};
+    for (size_t i = 1; i < dimensions.size(); ++i)
+    {
+        stride[i] = stride[i - 1] * static_cast<ptrdiff_t>(dimensions[i - 1]);
+    }
+    switch (dimensions.size())
+    {
+    case 1:
+        zfp_field_set_stride_1d(field, stride[0]);
+        break;
+    case 2:
+        zfp_field_set_stride_2d(field, stride[0], stride[1]);
+        break;
+    case 3:
+        zfp_field_set_stride_3d(field, stride[0], stride[1], stride[2]);
+        break;
+#ifdef ADIOS2_HAVE_ZFP_4D
+    case 4:
+        zfp_field_set_stride_4d(field, stride[0], stride[1], stride[2], stride[3]);
+        break;
+#endif
+    }
     return field;
 }
 

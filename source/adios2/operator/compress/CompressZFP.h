@@ -60,6 +60,22 @@ private:
      */
     size_t DecompressV1(const char *bufferIn, const size_t sizeIn, char *dataOut);
 
+    /**
+     * Compresses the real and imaginary parts of a complex block as two strided fields.
+     * @return : number of bytes written to bufferOut
+     */
+    size_t CompressComplex(const char *dataIn, const Dims &blockCount, const DataType type,
+                           char *bufferOut);
+
+    /**
+     * Decompress function for V3 buffer (complex data).
+     * @param bufferIn : compressed data buffer, after the common header
+     * @param sizeIn : number of bytes in bufferIn
+     * @param dataOut : decompressed data buffer
+     * @return : number of bytes in dataOut
+     */
+    size_t DecompressV3(const char *bufferIn, const size_t sizeIn, char *dataOut);
+
     std::string m_VersionInfo;
 };
 
