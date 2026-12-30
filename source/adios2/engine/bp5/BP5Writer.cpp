@@ -187,7 +187,7 @@ StepStatus BP5Writer::BeginStep(StepMode mode, const float timeoutSeconds)
         {
             profiling::ProfilerGuard g(m_Profiler, "BS_WaitOnAsync");
 
-            m_WriteFuture.get();
+            (void)m_WriteFuture.get();
             m_Comm.Barrier();
             AsyncWriteDataCleanup();
             Seconds wait = Now() - wait_start;
@@ -405,7 +405,7 @@ void BP5Writer::WriteData(format::BufferV *Data)
             m_AsyncWriteLock.lock();
             m_flagRush = true;
             m_AsyncWriteLock.unlock();
-            m_WriteFuture.get();
+            (void)m_WriteFuture.get();
             AsyncWriteDataCleanup();
         }
 
@@ -2463,7 +2463,7 @@ void BP5Writer::DoClose(const int transportIndex)
             m_AsyncWriteLock.lock();
             m_flagRush = true;
             m_AsyncWriteLock.unlock();
-            m_WriteFuture.get();
+            (void)m_WriteFuture.get();
             wait += Now() - wait_start;
         }
 
