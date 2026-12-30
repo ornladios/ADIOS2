@@ -25,7 +25,9 @@ set(dashboard_track "Analysis")
 set(CTEST_CMAKE_GENERATOR "Ninja")
 set(CTEST_MEMORYCHECK_TYPE "MemorySanitizer")
 
+# WriteReadArrayTypes writes the uninitialized padding of long double values
 list(APPEND EXCLUDE_EXPRESSIONS
+  "Engine.BP.BPWriteReadAttribute.*ArrayTypes"
   "Install.*"
   "Staging.1x1DefSync.BP3"
   "Engine.DataMan.DataManEngineTest"

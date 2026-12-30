@@ -430,6 +430,8 @@ void BP5Writer::WriteData(format::BufferV *Data)
     }
     else
     {
+        // Free Data even if the write throws
+        std::unique_ptr<format::BufferV> dataOwner(Data);
         switch (m_Parameters.AggregationType)
         {
         case (int)AggregationType::EveryoneWrites:
@@ -491,7 +493,6 @@ void BP5Writer::WriteData(format::BufferV *Data)
             aggData.m_DataSubstream->Flush();
             aggData.m_DataSubstream->FinalizeSegment();
         }
-        delete Data;
     }
 }
 

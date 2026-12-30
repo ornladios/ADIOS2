@@ -15,6 +15,12 @@
 #ifdef ADIOS2_HAVE_DILL_FUSION
 #include "dill.h"
 #endif
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#include <sanitizer/msan_interface.h>
+#define ADIOS2_MSAN
+#endif
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -1475,6 +1481,10 @@ std::vector<DerivedData> Execute(const ExprCodeStream &cs, size_t numBlocks,
                 N *= d;
             void *outBuf = malloc(N * elemSize);
             cs.Fused(inputPtrs.data(), outBuf, N);
+#ifdef ADIOS2_MSAN
+            // MSan can't see the writes made by JIT generated code
+            __msan_unpoison(outBuf, N * elemSize);
+#endif
             outputData[blk] = {outBuf, outStart, outCount, cs.OutputType};
         }
         return outputData;

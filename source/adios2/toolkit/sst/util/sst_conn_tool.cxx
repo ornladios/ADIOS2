@@ -220,6 +220,7 @@ static void DecodeAttrList(const char *attrs, char **in_transport, char **in_ip,
     }
     if (in_transport && transport)
         *in_transport = strdup(transport);
+    free_attr_list(listen_info);
 }
 
 static void ConnToolCallback(int dataID, const char *attrs, const char *data)
@@ -273,6 +274,8 @@ static void ConnToolCallback(int dataID, const char *attrs, const char *data)
             printf("\n\tWarning, unknown control network transport operating\n");
         }
     }
+    free(IP);
+    free(transport);
 }
 
 static void do_connect()
@@ -296,6 +299,7 @@ static void do_connect()
     {
         printf("Connection success, all is well!\n");
         SstReaderClose(reader);
+        SstStreamDestroy(reader);
     }
     else
     {
@@ -323,4 +327,5 @@ static void do_listen()
     writer = SstWriterOpen("SstConnToolTemp", &Params, SMPI_COMM_WORLD);
     printf("Connection success, all is well!\n");
     SstWriterClose(writer);
+    SstStreamDestroy(writer);
 }
