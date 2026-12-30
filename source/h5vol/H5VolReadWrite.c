@@ -885,7 +885,8 @@ H5VL_FileDef_t *gADIOS2OpenFile(const char *name)
     gChooseEngine(handle->m_IO);
     handle->m_Engine = adios2_open(handle->m_IO, name, adios2_mode_read);
 
-    char engineType[10];
+    // the engine type is returned without a terminating null
+    char engineType[64] = {0};
     size_t engineTypeSize;
     adios2_engine_get_type(engineType, &engineTypeSize, handle->m_Engine);
     printf("==> engine type:%s", engineType);

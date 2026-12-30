@@ -187,7 +187,7 @@ StepStatus BP5Writer::BeginStep(StepMode mode, const float timeoutSeconds)
         {
             profiling::ProfilerGuard g(m_Profiler, "BS_WaitOnAsync");
 
-            m_WriteFuture.get();
+            (void)m_WriteFuture.get();
             m_Comm.Barrier();
             AsyncWriteDataCleanup();
             Seconds wait = Now() - wait_start;
@@ -405,7 +405,7 @@ void BP5Writer::WriteData(format::BufferV *Data)
             m_AsyncWriteLock.lock();
             m_flagRush = true;
             m_AsyncWriteLock.unlock();
-            m_WriteFuture.get();
+            (void)m_WriteFuture.get();
             AsyncWriteDataCleanup();
         }
 
@@ -430,6 +430,8 @@ void BP5Writer::WriteData(format::BufferV *Data)
     }
     else
     {
+        // Free Data even if the write throws
+        std::unique_ptr<format::BufferV> dataOwner(Data);
         switch (m_Parameters.AggregationType)
         {
         case (int)AggregationType::EveryoneWrites:
@@ -491,7 +493,6 @@ void BP5Writer::WriteData(format::BufferV *Data)
             aggData.m_DataSubstream->Flush();
             aggData.m_DataSubstream->FinalizeSegment();
         }
-        delete Data;
     }
 }
 
@@ -2462,7 +2463,7 @@ void BP5Writer::DoClose(const int transportIndex)
             m_AsyncWriteLock.lock();
             m_flagRush = true;
             m_AsyncWriteLock.unlock();
-            m_WriteFuture.get();
+            (void)m_WriteFuture.get();
             wait += Now() - wait_start;
         }
 

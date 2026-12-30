@@ -437,7 +437,7 @@ void ParseHostOptionsFile(Comm &comm, const std::string &configFileYAML, HostOpt
             /* one connection setup as a dictionary */
             HostConfig hc;
             hc.name = itHost->first.as<std::string>();
-            const YAML::Node &hostmap = itHost->second;
+            const YAML::Node hostmap = itHost->second;
             if (!hostmap.IsMap())
             {
                 helper::Throw<std::invalid_argument>(

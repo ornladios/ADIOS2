@@ -223,8 +223,11 @@ void BP5Writer::WriteData_EveryoneWrites_Async(format::BufferV *Data, bool Seria
             // We can't allow ranks to change subfiles between calls to Put(), so we only
             // do this initialization once per timestep. Consequently, partition decision
             // could be based on incomplete step data.
+            // Free Data if this throws, the write thread owns it otherwise
+            std::unique_ptr<format::BufferV> dataOwner(Data);
             InitAggregator(Data->Size());
             InitTransports();
+            dataOwner.release();
             m_AggregatorInitializedThisStep = true;
         }
     }

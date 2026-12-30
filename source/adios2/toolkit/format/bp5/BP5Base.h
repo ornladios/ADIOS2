@@ -129,9 +129,11 @@ public:
     struct BP5AttrStruct
     {
         uint64_t PrimAttrCount = 0;
-        struct PrimitiveTypeAttr *PrimAttrs = (struct PrimitiveTypeAttr *)malloc(1);
+        struct PrimitiveTypeAttr *PrimAttrs =
+            (struct PrimitiveTypeAttr *)malloc(sizeof(struct PrimitiveTypeAttr));
         uint64_t StrAttrCount = 0;
-        struct StringArrayAttr *StrAttrs = (struct StringArrayAttr *)malloc(1);
+        struct StringArrayAttr *StrAttrs =
+            (struct StringArrayAttr *)malloc(sizeof(struct StringArrayAttr));
     };
 
     size_t DataTypeSize[(int)DataType::Struct + 1] = {

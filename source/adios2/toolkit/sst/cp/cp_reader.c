@@ -416,7 +416,9 @@ attr_list ContactWriter(SstStream Stream, char *Filename, SstParams Params, SMPI
 
             if (globalNetinfoCallback)
             {
-                (globalNetinfoCallback)(1, CP_GetContactString(Stream, NULL), IPDiagString);
+                char *Contact = CP_GetContactString(Stream, NULL);
+                (globalNetinfoCallback)(1, Contact, IPDiagString);
+                free(Contact);
                 (globalNetinfoCallback)(2, CMContactString, NULL);
             }
             WriterRank0Contact = attr_list_from_string(CMContactString);
