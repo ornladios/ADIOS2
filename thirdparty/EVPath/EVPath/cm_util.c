@@ -253,9 +253,9 @@ CMint_attr_merge_lists(CManager cm, attr_list l1, attr_list l2,
 }
 
 extern attr_list 
-CMint_decode_attr_from_xmit(CManager cm, void * buf, char *file, int line)
+CMint_decode_attr_from_xmit(CManager cm, void * buf, size_t len, char *file, int line)
 {
-    attr_list l = decode_attr_from_xmit(buf);
+    attr_list l = decode_attr_from_xmit_len(buf, len);
     (void)cm;
     CMtrace_out(cm, CMAttrVerbose, "decode attr list from xmit at %s:%d, new list %p\n", 
 		file, line, l);
