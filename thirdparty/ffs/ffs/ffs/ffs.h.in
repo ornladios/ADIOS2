@@ -89,6 +89,19 @@ FFShas_conversion(FFSTypeHandle format);
 extern size_t
 FFS_est_decode_length(FFSContext context, char *encoded, size_t record_length);
 
+/*
+ * FFSdecode_in_place() and FFSdecode_to_buffer() (with a non-NULL dest)
+ * put the entire decoded record in caller-supplied memory and do not modify
+ * the context.  Once the record's format is known to the context and its
+ * conversion has been established (by establish_conversion() or a previous
+ * decode), they may be called concurrently on the same context with distinct
+ * buffers.
+ *
+ * FFSdecode() leaves the variable-length part of the record (strings, dynamic
+ * arrays) in a buffer owned by the context.  It remains valid only until the
+ * next FFSdecode() on that context, so FFSdecode() must not be called
+ * concurrently with any other decode on the same context.
+ */
 extern int
 FFSdecode_in_place(FFSContext context, char *encode, void **dest_ptr);
 
