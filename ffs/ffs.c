@@ -1163,9 +1163,8 @@ FFSdecode_in_place_possible(FFSTypeHandle format)
 #define expand_size_to_align(size) ((((size) & 0x7) == 0) ? (size) : (((size) + 8) & (size_t) -8))
 
 static int
-set_conversion_params(FFSTypeHandle ioformat, int64_t input_record_len, IOConversionPtr conv, conversion_action_ptr params)
+set_conversion_params(FFSTypeHandle ioformat, int64_t input_record_len, IOConversionPtr conv, conversion_action_ptr params, FFSBuffer tmp)
 {
-    FFSContext c = ioformat->context;
     size_t final_base_size;
     size_t src_base_size;
     int64_t possible_converted_variant_size;
@@ -1186,15 +1185,11 @@ set_conversion_params(FFSTypeHandle ioformat, int64_t input_record_len, IOConver
 	final_variant_size_for_record(input_record_len, conv);
     orig_variant_size = input_record_len - expand_size_to_align(ioformat->body->record_length);
 
-    if (!in_place_base_conversion_possible(conv)) {
-	// if we can do in-place, no temporary is necessary
-	make_tmp_buffer(&c->tmp, 0);
-    }
     /* set base dest values */
     if (params->final_base == NULL) {
 	/* need memory for at least the base record in temp area */
 	int64_t buffer_required = Max(final_base_size, src_base_size);
-	dest_offset = (size_t) add_to_tmp_buffer(&c->tmp, (size_t)buffer_required);
+	dest_offset = (size_t) add_to_tmp_buffer(tmp, (size_t)buffer_required);
 	dest_address = NULL;
 	if (dest_offset == -1) return 0;
     } else {
@@ -1219,7 +1214,7 @@ set_conversion_params(FFSTypeHandle ioformat, int64_t input_record_len, IOConver
 	     * where we want the record to end up.  Need temporary space.
 	     */
 	    int64_t source_base_size = expand_size_to_align(ioformat->body->record_length);
-	    src_offset = (size_t) add_to_tmp_buffer(&c->tmp, (size_t)source_base_size);
+	    src_offset = (size_t) add_to_tmp_buffer(tmp, (size_t)source_base_size);
 	    src_address = NULL;
 	    if (src_offset == -1) return 0;
 	} else {
@@ -1243,7 +1238,7 @@ set_conversion_params(FFSTypeHandle ioformat, int64_t input_record_len, IOConver
 	int64_t buffer_required = Max(possible_converted_variant_size + align_pad,
 				  orig_variant_size + align_pad);
 	buffer_required = expand_size_to_align(buffer_required);
-	final_string_offset = (size_t) add_to_tmp_buffer(&c->tmp, (size_t)buffer_required);
+	final_string_offset = (size_t) add_to_tmp_buffer(tmp, (size_t)buffer_required);
 	final_string_address = NULL;
 	if (final_string_offset == -1) return 0;
     } else {
@@ -1271,7 +1266,7 @@ set_conversion_params(FFSTypeHandle ioformat, int64_t input_record_len, IOConver
 	     */
 	    int64_t source_variant_size =	/* plus possible alignment of 8 */
 		input_record_len - ioformat->body->record_length + 8;
-	    src_string_offset = (size_t) add_to_tmp_buffer(&c->tmp, (size_t)source_variant_size);
+	    src_string_offset = (size_t) add_to_tmp_buffer(tmp, (size_t)source_variant_size);
 	    src_string_address = NULL;
 	    if (src_string_offset == -1) return 0;
 	} else {
@@ -1280,22 +1275,22 @@ set_conversion_params(FFSTypeHandle ioformat, int64_t input_record_len, IOConver
 	}
     }
     if (dest_address == NULL) {
-	params->dest_address = (char *) c->tmp.tmp_buffer + dest_offset;
+	params->dest_address = (char *) tmp->tmp_buffer + dest_offset;
     } else {
 	params->dest_address = dest_address;
     }
     if (src_address == NULL) {
-	params->src_address = (char *) c->tmp.tmp_buffer + src_offset;
+	params->src_address = (char *) tmp->tmp_buffer + src_offset;
     } else {
 	params->src_address = src_address;
     }
     if (final_string_address == NULL) {
-	params->final_string_address = (char *) c->tmp.tmp_buffer + final_string_offset;
+	params->final_string_address = (char *) tmp->tmp_buffer + final_string_offset;
     } else {
 	params->final_string_address = final_string_address;
     }
     if (src_string_address == NULL) {
-	params->src_string_address = (char *) c->tmp.tmp_buffer + src_string_offset;
+	params->src_string_address = (char *) tmp->tmp_buffer + src_string_offset;
     } else {
 	params->src_string_address = src_string_address;
     }
@@ -1370,6 +1365,8 @@ FFSinternal_decode(FFSTypeHandle ioformat, char *src, void *dest, int to_buffer)
     int header_size = FFSheader_size(ioformat);
     int data_align_pad;
     conversion_action params;
+    struct _FFSBuffer local_tmp = {NULL, 0, 0};
+    FFSBuffer tmp;
 
     conv = ioformat->conversion;
 
@@ -1420,8 +1417,21 @@ FFSinternal_decode(FFSTypeHandle ioformat, char *src, void *dest, int to_buffer)
 	data_align_pad;
     params.final_base = dest;
     params.variant_with_base = to_buffer;
-    if (!set_conversion_params(ioformat, input_record_len, conv, &params))
+    if (to_buffer && (dest != NULL)) {
+	/*
+	 * The whole result goes in the caller's buffer.  Any staging space
+	 * is local to this call, so the context is not modified.
+	 */
+	tmp = &local_tmp;
+    } else {
+	/* Part of the result stays in the context's buffer until the next decode */
+	tmp = &iofile->tmp;
+	make_tmp_buffer(tmp, 0);
+    }
+    if (!set_conversion_params(ioformat, input_record_len, conv, &params, tmp)) {
+	free(local_tmp.tmp_buffer);
 	return 0;
+    }
 
     /* update stats 
     iofile->stats.decode_bytes += input_record_len;
@@ -1451,6 +1461,7 @@ FFSinternal_decode(FFSTypeHandle ioformat, char *src, void *dest, int to_buffer)
 	    (void)variant_size;  /* suppress unused warning when FFS_UNPOISON is no-op */
 	}
     }
+    free(local_tmp.tmp_buffer);
     return 1;
 }
 
