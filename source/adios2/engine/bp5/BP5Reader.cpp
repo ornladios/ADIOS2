@@ -1097,7 +1097,7 @@ void BP5Reader::PerformRemoteGets()
 
         for (auto &f : futures)
         {
-            f.get();
+            (void)f.get();
         }
     }
     else
@@ -1250,7 +1250,7 @@ void BP5Reader::PerformLocalGets(format::BP5Deserializer::BP5GetContext &ctx)
         // wait for all async threads
         for (auto &f : futures)
         {
-            f.get();
+            (void)f.get();
         }
     }
     else
