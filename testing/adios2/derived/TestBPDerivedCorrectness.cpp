@@ -683,7 +683,8 @@ TEST_P(DerivedCorrectnessP, InfixArithmeticTest)
     for (size_t i = 0; i < N; ++i)
     {
         EXPECT_NEAR(readAdd[i], simA[i] + simB[i], epsilon);
-        EXPECT_NEAR(readMul[i], simA[i] * simB[i], epsilon);
+        const float expected = simA[i] * simB[i];
+        EXPECT_NEAR(readMul[i], expected, epsilon);
         EXPECT_NEAR(readSub[i], simA[i] - simB[i], epsilon);
         EXPECT_NEAR(readDiv[i], simB[i] / simA[i], epsilon);
     }

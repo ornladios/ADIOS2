@@ -114,7 +114,10 @@ TEST_F(DerivedFusionTest, Multiply)
     auto cs = BuildCS("A * B", {"A", "B"});
     auto result = RunFloat(cs, vars, N);
     for (size_t i = 0; i < N; i++)
-        EXPECT_NEAR(result[i], A[i] * B[i], 1e-5f);
+    {
+        const float expected = A[i] * B[i];
+        EXPECT_NEAR(result[i], expected, 1e-5f);
+    }
 }
 
 TEST_F(DerivedFusionTest, Divide)
@@ -138,7 +141,10 @@ TEST_F(DerivedFusionTest, PowerSquare)
     auto cs = BuildCS("A ^ 2", {"A"});
     auto result = RunFloat(cs, vars, N);
     for (size_t i = 0; i < N; i++)
-        EXPECT_NEAR(result[i], A[i] * A[i], 1e-4f);
+    {
+        const float expected = A[i] * A[i];
+        EXPECT_NEAR(result[i], expected, 1e-4f);
+    }
 }
 
 TEST_F(DerivedFusionTest, PowerCube)
