@@ -23,6 +23,8 @@ if(UNIX)
   gtest_add_tests_helper(PosixTransport MPI_NONE "" Unit. "")
 endif()
 gtest_add_tests_helper(FilePool MPI_NONE "" Unit. "")
+gtest_add_tests_helper(BP5MetadataLayout MPI_NONE "" Unit. "")
+target_link_libraries(Test.Unit.BP5MetadataLayout.Serial adios2::thirdparty::ffs)
 
 # AWS SDK S3 transport tests - disabled by default, require S3-compatible endpoint
 # Run manually with: ./bin/Test.Unit.AWSSDKTransport.Serial --gtest_also_run_disabled_tests
