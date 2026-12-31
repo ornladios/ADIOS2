@@ -24,6 +24,11 @@ ADD_EXECUTABLE(adios2_bug adios2_bug.c)
 TARGET_LINK_LIBRARIES(adios2_bug ffs)
 ADD_TEST(NAME adios2_bug COMMAND adios2_bug)
 
+find_package(Threads)
+ADD_EXECUTABLE(decode_tmp_test decode_tmp_test.c)
+TARGET_LINK_LIBRARIES(decode_tmp_test ffs ${CMAKE_THREAD_LIBS_INIT})
+ADD_TEST(NAME decode_tmp_test COMMAND decode_tmp_test)
+
 foreach (TEST ${TESTS} )
     ADD_EXECUTABLE(${TEST} ${TEST}.c test_funcs.c)
     TARGET_LINK_LIBRARIES(${TEST} ffs)
