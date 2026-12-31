@@ -75,11 +75,11 @@ void BP5Serializer::Init()
     Info.LocalFMContext = create_local_FMcontext();
     set_ignore_default_values_FMcontext(Info.LocalFMContext);
     AddSimpleField(&Info.MetaFields, &Info.MetaFieldCount, "BitFieldCount", "integer",
-                   sizeof(uint64_t));
+                   sizeof(uint64_t), alignof(uint64_t));
     AddSimpleField(&Info.MetaFields, &Info.MetaFieldCount, "BitField", "integer[BitFieldCount]",
-                   sizeof(uint64_t));
+                   sizeof(uint64_t), alignof(uint64_t *));
     AddSimpleField(&Info.MetaFields, &Info.MetaFieldCount, "DataBlockSize", "integer",
-                   sizeof(uint64_t));
+                   sizeof(uint64_t), alignof(uint64_t));
     RecalcMarshalStorageSize();
 
     ((BP5MetadataInfoStruct *)MetadataBuf)->BitFieldCount = 0;
@@ -128,7 +128,7 @@ void BP5Serializer::RecalcAttributeStorageSize()
 }
 
 void BP5Serializer::AddSimpleField(FMFieldList *FieldP, int *CountP, const char *Name,
-                                   const char *Type, int ElementSize)
+                                   const char *Type, int ElementSize, int Alignment)
 {
     int Offset = 0;
     FMFieldList Field;
@@ -142,8 +142,8 @@ void BP5Serializer::AddSimpleField(FMFieldList *FieldP, int *CountP, const char 
             // really a pointer
             PriorFieldSize = sizeof(void *);
         }
-        Offset = ((PriorField->field_offset + PriorFieldSize + ElementSize - 1) / ElementSize) *
-                 ElementSize;
+        Offset =
+            ((PriorField->field_offset + PriorFieldSize + Alignment - 1) / Alignment) * Alignment;
     }
     if (*FieldP)
         *FieldP = (FMFieldList)realloc(*FieldP, (*CountP + 2) * sizeof((*FieldP)[0]));
@@ -427,7 +427,49 @@ void BP5Serializer::AddField(FMFieldList *FieldP, int *CountP, const char *Name,
                              const DataType Type, int ElementSize)
 {
     char *TransType = TranslateADIOS2Type2FFS(Type);
-    AddSimpleField(FieldP, CountP, Name, TransType, ElementSize);
+    // align as the C type is, which is how FFS lays out the reader's copy
+    int Alignment = ElementSize;
+    switch (Type)
+    {
+    case DataType::Int8:
+    case DataType::UInt8:
+    case DataType::Char:
+        Alignment = alignof(int8_t);
+        break;
+    case DataType::Int16:
+    case DataType::UInt16:
+        Alignment = alignof(int16_t);
+        break;
+    case DataType::Int32:
+    case DataType::UInt32:
+        Alignment = alignof(int32_t);
+        break;
+    case DataType::Int64:
+    case DataType::UInt64:
+        Alignment = alignof(int64_t);
+        break;
+    case DataType::Float:
+        Alignment = alignof(float);
+        break;
+    case DataType::Double:
+        Alignment = alignof(double);
+        break;
+    case DataType::LongDouble:
+        Alignment = alignof(long double);
+        break;
+    case DataType::FloatComplex:
+        Alignment = alignof(fcomplex_struct);
+        break;
+    case DataType::DoubleComplex:
+        Alignment = alignof(dcomplex_struct);
+        break;
+    case DataType::String:
+        Alignment = alignof(char *);
+        break;
+    default:
+        break;
+    }
+    AddSimpleField(FieldP, CountP, Name, TransType, ElementSize, Alignment);
     free(TransType);
 }
 
@@ -438,7 +480,7 @@ void BP5Serializer::AddFixedArrayField(FMFieldList *FieldP, int *CountP, const c
     char *TypeWithArray = (char *)malloc(strlen(TransType) + 16);
     snprintf(TypeWithArray, strlen(TransType) + 16, "*(%s[%d])", TransType, DimCount);
     free((void *)TransType);
-    AddSimpleField(FieldP, CountP, Name, TypeWithArray, sizeof(void *));
+    AddSimpleField(FieldP, CountP, Name, TypeWithArray, sizeof(void *), alignof(void *));
     free(TypeWithArray);
     (*FieldP)[*CountP - 1].field_size = ElementSize;
 }
@@ -451,7 +493,7 @@ void BP5Serializer::AddVarArrayField(FMFieldList *FieldP, int *CountP, const cha
     snprintf(TypeWithArray, strlen(TransType) + strlen(SizeField) + 8, "%s[%s]", TransType,
              SizeField);
     free(TransType);
-    AddSimpleField(FieldP, CountP, Name, TypeWithArray, sizeof(void *));
+    AddSimpleField(FieldP, CountP, Name, TypeWithArray, sizeof(void *), alignof(void *));
     free(TypeWithArray);
     (*FieldP)[*CountP - 1].field_size = ElementSize;
 }
@@ -463,7 +505,7 @@ void BP5Serializer::AddDoubleArrayField(FMFieldList *FieldP, int *CountP, const 
     char *TypeWithArray = (char *)malloc(strlen(TransType) + strlen(SizeField) + 8);
     snprintf(TypeWithArray, strlen(TransType) + strlen(SizeField) + 8, "%s[2][%s]", TransType,
              SizeField);
-    AddSimpleField(FieldP, CountP, Name, TypeWithArray, sizeof(void *));
+    AddSimpleField(FieldP, CountP, Name, TypeWithArray, sizeof(void *), alignof(void *));
     free(TransType);
     free(TypeWithArray);
     (*FieldP)[*CountP - 1].field_size = ElementSize;
@@ -640,14 +682,15 @@ BP5Serializer::BP5WriterRec BP5Serializer::CreateWriterRec(void *Variable, const
                 strcat(MMArrayName, "R");
             Rec->MinMaxOffset = FieldSize;
             FieldSize += sizeof(char *);
-            AddSimpleField(&Info.MetaFields, &Info.MetaFieldCount, LongName, MMArrayName,
-                           FieldSize);
+            AddSimpleField(&Info.MetaFields, &Info.MetaFieldCount, LongName, MMArrayName, FieldSize,
+                           alignof(MetaArrayRecOperatorMM));
         }
         else
         {
             if (Reversed)
                 strcat(ArrayName, "R");
-            AddSimpleField(&Info.MetaFields, &Info.MetaFieldCount, LongName, ArrayName, FieldSize);
+            AddSimpleField(&Info.MetaFields, &Info.MetaFieldCount, LongName, ArrayName, FieldSize,
+                           alignof(MetaArrayRecOperator));
         }
         Rec->MetaOffset = Info.MetaFields[Info.MetaFieldCount - 1].field_offset;
         Rec->OperatorType = OperatorType;
