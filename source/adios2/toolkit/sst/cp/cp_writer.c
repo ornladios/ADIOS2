@@ -1143,6 +1143,9 @@ SstStream SstWriterOpen(const char *Name, SstParams Params, SMPI_Comm comm)
     {
         CP_verbose(Stream, CriticalVerbose, "Failed to load DataPlane %s for Stream \"%s\"\n",
                    Params->DataTransport, Filename);
+        free(Filename);
+        SstStreamDestroy(Stream);
+        free(Stream);
         return NULL;
     }
 
@@ -1167,7 +1170,9 @@ SstStream SstWriterOpen(const char *Name, SstParams Params, SMPI_Comm comm)
 
     if (globalNetinfoCallback)
     {
-        (globalNetinfoCallback)(0, CP_GetContactString(Stream, DPAttrs), IPDiagString);
+        char *Contact = CP_GetContactString(Stream, DPAttrs);
+        (globalNetinfoCallback)(0, Contact, IPDiagString);
+        free(Contact);
     }
     free_attr_list(DPAttrs);
     while (Stream->RendezvousReaderCount > 0)

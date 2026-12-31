@@ -4,52 +4,68 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# This script is used to build the openSUSE Tumbleweed images
+# Build the openSUSE Tumbleweed sanitizer images.
+# Usage: build-images-opensuse-tw [-p]
+# Set CONTAINER_DRIVER to use something other than podman.
 
-set -xeuo pipefail
+set -euo pipefail
 
-CONTAINER_DRIVER=${CONTAINER_DRIVER:-podman}
-declare -r DOCKER_REPOSITORY=ghcr.io/ornladios/adios2
-declare -u ENABLE_PUSH=
+readonly container_driver=${CONTAINER_DRIVER:-podman}
+readonly repository=ghcr.io/ornladios/adios2
 
-#=============================================================================
-# Functions
+usage() {
+  echo "usage: ${0##*/} [-p]"
+  echo "  -p  push the images to the registry"
+}
 
-# Function to build a docker image
-function docker_build() {
-  local docker_file=$1
-  local docker_tag=$2
-  local args=(--rm)
+# build_image <target> <sanitizer> <name>...: build one target of the
+# Dockerfile, tag it with each name and push the tags if requested
+build_image() {
+  local target=$1 sanitizer=$2
+  shift 2
+  local name tag
+  local tags=() tag_args=()
 
+  for name in "$@"; do
+    tag="${repository}:ci-opensuse-tw-${name}-${date_stamp}"
+    tags+=("${tag}")
+    tag_args+=(--tag "${tag}")
+  done
 
-  "${CONTAINER_DRIVER}" build "${args[@]}"  \
-    --file "${docker_file}" \
-    --tag "${DOCKER_REPOSITORY}:${docker_tag}-$(date +"%Y%m%d")" \
-    .
+  "${container_driver}" build --rm --file Dockerfile --target "${target}" \
+    --build-arg SANITIZER="${sanitizer}" "${tag_args[@]}" .
 
-  if [[ -n "${ENABLE_PUSH}" ]]; then
-    "${CONTAINER_DRIVER}" push "${DOCKER_REPOSITORY}:${docker_tag}-$(date +"%Y%m%d")"
+  if [[ ${push} == true ]]; then
+    for tag in "${tags[@]}"; do
+      "${container_driver}" push "${tag}"
+    done
   fi
 }
 
-function usage() {
-  echo "Usage: $0 [-p <PROJECT>] [-m <MILESTONE>]"
-  echo "    -p    Push to the docker registry"
-  exit 0
+main() {
+  local opt
+  push=false
+  while getopts "ph" opt; do
+    case ${opt} in
+      p) push=true ;;
+      h)
+        usage
+        return 0
+        ;;
+      *)
+        usage >&2
+        return 1
+        ;;
+    esac
+  done
+  date_stamp=$(date +%Y%m%d)
+  readonly push date_stamp
+
+  cd "$(dirname "$(readlink -f "$0")")"
+  set -x
+  build_image system "" asan ubsan
+  build_image instrumented msan msan
+  build_image instrumented tsan tsan
 }
 
-#=============================================================================
-# Main
-while getopts "p" o; do
-  case "${o}" in
-    p) ENABLE_PUSH=true ;;
-    *) usage ;;
-  esac
-done
-
-docker_build opensuse-tw-sanitizer-base.dockerfile ci-opensuse-tw-sanitizer-base
-docker_build opensuse-tw-full-stack-onbuild.dockerfile ci-opensuse-tw-full-stack-onbuild
-docker_build opensuse-tw-asan.dockerfile ci-opensuse-tw-asan
-docker_build opensuse-tw-msan.dockerfile ci-opensuse-tw-msan
-docker_build opensuse-tw-tsan.dockerfile ci-opensuse-tw-tsan
-docker_build opensuse-tw-ubsan.dockerfile ci-opensuse-tw-ubsan
+main "$@"

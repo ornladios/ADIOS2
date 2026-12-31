@@ -12,6 +12,11 @@ set(DILL_LIBRARY_COMPONENT adios2_dill-libraries)
 set(DILL_ARCHIVE_COMPONENT adios2_dill-development)
 set(DILL_HEADER_COMPONENT adios2_dill-development)
 
+# dill's x86 code emitter does unaligned stores on purpose
+if(CMAKE_C_FLAGS MATCHES "-fsanitize=[^ ]*undefined")
+  string(APPEND CMAKE_C_FLAGS " -fno-sanitize=alignment")
+endif()
+
 add_subdirectory(dill)
 set(dill_DIR ${CMAKE_CURRENT_BINARY_DIR}/dill CACHE INTERNAL "")
 setup_libversion_dir(dill)
