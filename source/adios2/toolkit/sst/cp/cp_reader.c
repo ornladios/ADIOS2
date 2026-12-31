@@ -1797,19 +1797,10 @@ extern SstStatusValue SstAdvanceStep(SstStream Stream, const float timeout_sec)
 
     SstStatusValue result;
     STREAM_MUTEX_LOCK(Stream);
-    if (Stream->CurrentMetadata != NULL)
-    {
-        if (Stream->CurrentMetadata->FreeBlock)
-        {
-            free(Stream->CurrentMetadata->FreeBlock);
-        }
-        if (Stream->CurrentMetadata->WriterMetadata)
-        {
-            free(Stream->CurrentMetadata->WriterMetadata);
-        }
-        free(Stream->CurrentMetadata);
-        Stream->CurrentMetadata = NULL;
-    }
+    // The reader may still point into the current metadata, so keep it
+    // until a new step replaces it.
+    SstFullMetadata PriorMetadata = Stream->CurrentMetadata;
+    Stream->CurrentMetadata = NULL;
 
     if (Stream->WriterConfigParams->StepDistributionMode == StepsOnDemand)
     {
@@ -1829,6 +1820,22 @@ extern SstStatusValue SstAdvanceStep(SstStream Stream, const float timeout_sec)
     if (result == SstSuccess)
     {
         Stream->Stats.TimestepsConsumed++;
+        if (PriorMetadata != NULL)
+        {
+            if (PriorMetadata->FreeBlock)
+            {
+                free(PriorMetadata->FreeBlock);
+            }
+            if (PriorMetadata->WriterMetadata)
+            {
+                free(PriorMetadata->WriterMetadata);
+            }
+            free(PriorMetadata);
+        }
+    }
+    else
+    {
+        Stream->CurrentMetadata = PriorMetadata;
     }
     STREAM_MUTEX_UNLOCK(Stream);
     return result;
