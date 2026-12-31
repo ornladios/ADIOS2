@@ -372,7 +372,7 @@ bool BP5Reader::ParallelInstallMetadataForTimestep(size_t Step)
         // wait for all async threads
         for (auto &f : futures)
         {
-            f.get();
+            (void)f.get();
         }
     }
     // complete the metadata installation, serial part
