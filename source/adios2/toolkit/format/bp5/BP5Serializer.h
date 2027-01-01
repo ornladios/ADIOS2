@@ -231,7 +231,7 @@ private:
     void RecalcMarshalStorageSize();
     void RecalcAttributeStorageSize();
     void AddSimpleField(FMFieldList *FieldP, int *CountP, const char *Name, const char *Type,
-                        int ElementSize);
+                        int ElementSize, int Alignment);
     void AddField(FMFieldList *FieldP, int *CountP, const char *Name, const DataType Type,
                   int ElementSize);
     void AddFixedArrayField(FMFieldList *FieldP, int *CountP, const char *Name, const DataType Type,
