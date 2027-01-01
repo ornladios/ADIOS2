@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 Oak Ridge National Laboratory and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: ABI/API check
+description: >-
+  Compare the ABI and API of a CMake project's libraries against a previous
+  release. Expects a Linux runner and a checkout with full history and tags.
+
+inputs:
+  baseline:
+    description: Tag pattern of the releases to compare against, e.g. v1.2.*
+    required: true
+  libraries:
+    description: Space separated library names, without the lib prefix
+    required: true
+  cmake-args:
+    description: Extra CMake configure arguments, one per line
+    default: ''
+  packages:
+    description: Space separated apt packages needed to build the project
+    default: ''
+  artifact-name:
+    description: Name of the artifact holding the HTML reports
+    default: abi-report
+
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        read -r -a packages <<< "${PACKAGES}"
+        sudo apt-get update
+        sudo apt-get install -y abi-compliance-checker abi-dumper \
+          universal-ctags ninja-build "${packages[@]}"
+    - name: Check ABI/API compatibility
+      shell: bash
+      env:
+        BASELINE: ${{ inputs.baseline }}
+        LIBRARIES: ${{ inputs.libraries }}
+        CMAKE_ARGS: ${{ inputs.cmake-args }}
+      run: "\"${GITHUB_ACTION_PATH}/abi-check.sh\""
+    - name: Upload reports
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/abi/report/*.html
+        if-no-files-found: ignore
