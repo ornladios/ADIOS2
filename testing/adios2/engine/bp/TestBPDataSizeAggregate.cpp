@@ -205,7 +205,14 @@ TEST_F(DSATest, TestWriteUnbalancedData)
 
 int main(int argc, char **argv)
 {
-    MPI_Init(&argc, &argv);
+    int provided = MPI_THREAD_SINGLE;
+    MPI_Init_thread(&argc, &argv, MPI_THREAD_MULTIPLE, &provided);
+    if (provided < MPI_THREAD_MULTIPLE)
+    {
+        std::cerr << "MPI_THREAD_MULTIPLE is required for the rerouting test" << std::endl;
+        MPI_Finalize();
+        return 1;
+    }
     MPI_Comm_rank(MPI_COMM_WORLD, &worldRank);
     MPI_Comm_size(MPI_COMM_WORLD, &worldSize);
     ::testing::InitGoogleTest(&argc, argv);
